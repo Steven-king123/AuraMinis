@@ -14,6 +14,8 @@ import org.junit.Test
 class ChatBackgroundSharedStateSourceTest {
     private val background = ProductionSources.read("ui/chat/ChatBackground.kt")
     private val backplate = ProductionSources.read("ui/chat/ChatMessageBackplate.kt")
+    private val catalog = ProductionSources.read("ui/chat/WallpaperAppearance.kt")
+    private val policy = ProductionSources.read("ui/chat/WallpaperPolicy.kt")
 
     private fun section(start: String, end: String): String {
         val from = background.indexOf(start)
@@ -49,48 +51,42 @@ class ChatBackgroundSharedStateSourceTest {
         }
     }
 
-    @Test fun onlyTheOwnedFallbackRegistersAndDisposesOneListener() {
+    @Test fun onlyTheCatalogOwnsAndDisposesPreferenceObservation() {
         val owned = section("private fun rememberOwnedChatBackgroundState()", "fun ChatBackgroundLayer(")
-        assertEquals(1, Regex("prefs\\.registerOnSharedPreferenceChangeListener\\(listener\\)").findAll(background).count())
-        assertEquals(1, Regex("prefs\\.unregisterOnSharedPreferenceChangeListener\\(listener\\)").findAll(background).count())
-        val registration = owned.indexOf("prefs.registerOnSharedPreferenceChangeListener(listener)")
-        assertTrue(registration >= 0)
-        val refresh = owned.substring(registration)
-        assertTrue(refresh.contains("filename = prefs.getString(ChatBackgroundPolicy.FILE_KEY, null)"))
-        assertTrue(refresh.contains("refresh++"))
-        assertTrue(refresh.contains("onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }"))
-        assertFalse("owned observation must not recurse through local lookup", owned.contains("rememberChatBackgroundState("))
+        assertTrue(owned.contains("val catalog = rememberWallpaperCatalog()"))
+        assertFalse(owned.contains("rememberChatBackgroundState("))
+        val register = "prefs.registerOnSharedPreferenceChangeListener(listener)"
+        val unregister = "prefs.unregisterOnSharedPreferenceChangeListener(listener)"
+        assertFalse(background.contains(register))
+        assertEquals(1, catalog.split(register).size - 1)
+        assertEquals(1, catalog.split(unregister).size - 1)
+        val registration = catalog.indexOf(register)
+        assertTrue(catalog.indexOf("appearance.value = prefs.readWallpaperAppearance()", registration) > registration)
+        assertTrue(catalog.contains("onDispose { $unregister }"))
     }
 
-    @Test fun fileValidationRemainsCancellableIoAndUsesTheRefreshKey() {
-        val owned = section("private fun rememberOwnedChatBackgroundState()", "fun ChatBackgroundLayer(")
-        assertTrue(owned.contains("LaunchedEffect(prefs, filename, refresh)"))
-        assertTrue(owned.contains("val checked = withContext(Dispatchers.IO) {\n" +
-            "            ChatBackgroundStore.file(context, filename)?.takeIf { it.isFile && it.canRead() }\n" +
-            "        }"))
-        assertTrue("IO result must preserve more recent appearance settings",
-            owned.contains("state.value = state.value.copy(file = checked)"))
-        assertEquals(1, Regex("ChatBackgroundStore\\.file\\(").findAll(background).count())
+    @Test fun fileAndBundledValidationRemainCancellableIoWithoutClobberingAppearance() {
+        assertTrue(catalog.contains("LaunchedEffect(context, filenames)"))
+        assertTrue(catalog.contains("withContext(Dispatchers.IO) {"))
+        assertTrue(catalog.contains("ChatBackgroundStore.readableFile(context, name)"))
+        assertTrue(catalog.contains("context.assets.list(BUNDLED_FOLDER)"))
+        assertTrue(catalog.contains("WallpaperCatalog(appearance.value, systemIsDark.value, readableFiles.value, bundledAssets.value)"))
+        assertTrue(catalog.contains("readableFiles[appearance.choices.filenames[slot]]"))
     }
 
-    @Test fun fileRemovalClearAndEveryAppearancePreferenceStillPropagate() {
-        val owned = section("private fun rememberOwnedChatBackgroundState()", "fun ChatBackgroundLayer(")
-        listOf("FILE_KEY", "DIM_KEY", "MESSAGE_OPACITY_KEY", "GLASS_ENABLED_KEY", "RESIZE_WITH_INPUT_KEY").forEach {
-            assertTrue("clear() and $it must refresh the shared state",
-                owned.contains("key == null || key == ChatBackgroundPolicy.$it"))
+    @Test fun clearAndEveryAppearancePreferenceStillPropagate() {
+        assertTrue(catalog.contains("key == null || key in observedWallpaperKeys"))
+        assertTrue(catalog.contains("observedWallpaperKeys = WallpaperPreferencePolicy.keys"))
+        assertTrue(policy.contains("+ ChatBackgroundPolicy.FILE_KEY"))
+        listOf("DIM_KEY", "MESSAGE_OPACITY_KEY", "GLASS_ENABLED_KEY", "RESIZE_WITH_INPUT_KEY").forEach {
+            assertTrue(catalog.contains("read[ChatBackgroundPolicy.$it]"))
         }
-        assertTrue("removal must deactivate all backplates immediately",
-            owned.contains("if (filename == null) state.value = state.value.copy(file = null)"))
-        assertTrue(owned.contains("state.value.copy(dim = readDim())"))
-        assertTrue(owned.contains("state.value.copy(messageOpacity = readMessageOpacity())"))
-        assertTrue(owned.contains("state.value.copy(glassEnabled = readGlassEnabled())"))
-        assertTrue(owned.contains("state.value.copy(resizeWithInput = readResizeWithInput())"))
     }
 
     @Test fun wallpaperAndMessageConsumersReadValueAtTheirOwnCompositionScope() {
-        val layer = section("fun ChatBackgroundLayer(", "private fun Wallpaper(")
+        val layer = section("fun ChatBackgroundLayer(", "internal fun Wallpaper(")
         assertTrue(layer.contains("val state by rememberChatBackgroundState()"))
-        assertTrue(layer.contains("Wallpaper(state.file, state.dim, modifier)"))
+        assertTrue(layer.contains("Wallpaper(state.wallpaper(), state.dim, modifier)"))
         assertTrue(backplate.contains("val state by rememberChatBackgroundState()"))
         assertTrue(backplate.contains("hasImage = state.hasImage"))
         assertTrue(backplate.contains("opacity = state.messageOpacity"))
@@ -100,12 +96,14 @@ class ChatBackgroundSharedStateSourceTest {
 
     @Test fun standaloneSettingsKeepObservationAndPreviewKeepsExplicitDrafts() {
         val settings = section("fun ChatBackgroundSettings()", "private fun ChatAppearancePreview(")
-        assertTrue(settings.contains("val state by rememberChatBackgroundState()"))
+        assertTrue(settings.contains("val catalog by rememberWallpaperCatalog()"))
+        assertTrue(settings.contains("val state = catalog.chatState()"))
         assertTrue(settings.contains("ChatAppearancePreview(state, draftDim, draftMessageOpacity)"))
         val preview = background.substring(background.indexOf("private fun ChatAppearancePreview("))
         assertTrue(preview.contains("state: ChatBackgroundState, dim: Float, messageOpacity: Float"))
-        assertTrue(preview.contains("Wallpaper(state.file, dim, Modifier.fillMaxSize())"))
-        assertTrue(preview.contains("MaterialTheme.colorScheme.background.luminance() < 0.5f, messageOpacity)"))
+        assertTrue(preview.contains("Wallpaper(state.wallpaper(), dim, Modifier.fillMaxSize())"))
+        assertTrue(preview.contains("state.wallpaperIsDark ?:"))
+        assertFalse("preview must use the explicit snapshot", preview.contains("rememberWallpaperCatalog("))
         assertFalse("preview must not own another observer", preview.contains("rememberChatBackgroundState("))
     }
 }

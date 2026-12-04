@@ -1,10 +1,10 @@
 package com.openminis.app.ui.chat
 
-import android.content.SharedPreferences
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -15,23 +15,23 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -47,10 +47,10 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.openminis.app.R
 import com.openminis.app.ui.settings.SettingsSection
-import com.openminis.app.ui.settings.SettingsValueRow
 import com.openminis.app.ui.settings.SettingsSwitchRow
-import androidx.compose.foundation.layout.Arrangement
+import com.openminis.app.ui.settings.SettingsValueRow
 import com.openminis.app.ui.settings.getAppearancePrefs
+import com.openminis.app.ui.theme.MinisAppearance
 import java.io.File
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
@@ -63,8 +63,11 @@ data class ChatBackgroundState(
     val messageOpacity: Float = ChatBackgroundPolicy.DEFAULT_MESSAGE_OPACITY,
     val glassEnabled: Boolean = ChatBackgroundPolicy.DEFAULT_GLASS_ENABLED,
     val resizeWithInput: Boolean = ChatBackgroundPolicy.DEFAULT_RESIZE_WITH_INPUT,
+    val bundledAsset: String? = null,
+    /** Resolved slot, not image luminance; null when there is no matching image. */
+    val wallpaperIsDark: Boolean? = null,
 ) {
-    val hasImage: Boolean get() = file != null
+    val hasImage: Boolean get() = file != null || bundledAsset != null
 }
 
 /**
@@ -89,65 +92,10 @@ fun rememberChatBackgroundState(): State<ChatBackgroundState> {
     return rememberOwnedChatBackgroundState()
 }
 
-/**
- * Owned appearance_prefs observation. Register before refreshing to avoid a missed write;
- * each owner unregisters automatically when disposed.
- * File existence is checked on IO at mount and filename changes, never during composition.
- */
 @Composable
 private fun rememberOwnedChatBackgroundState(): State<ChatBackgroundState> {
-    val context = LocalContext.current.applicationContext
-    val prefs = remember(context) { getAppearancePrefs(context) }
-    fun readDim() = ChatBackgroundPolicy.dim(
-        prefs.getFloat(ChatBackgroundPolicy.DIM_KEY, ChatBackgroundPolicy.DEFAULT_DIM),
-    )
-    fun readMessageOpacity() = ChatBackgroundPolicy.messageOpacity(prefs.getFloat(
-        ChatBackgroundPolicy.MESSAGE_OPACITY_KEY, ChatBackgroundPolicy.DEFAULT_MESSAGE_OPACITY))
-    fun readGlassEnabled() = prefs.getBoolean(
-        ChatBackgroundPolicy.GLASS_ENABLED_KEY, ChatBackgroundPolicy.DEFAULT_GLASS_ENABLED)
-    fun readResizeWithInput() = prefs.getBoolean(
-        ChatBackgroundPolicy.RESIZE_WITH_INPUT_KEY, ChatBackgroundPolicy.DEFAULT_RESIZE_WITH_INPUT)
-    val state = remember(prefs) {
-        mutableStateOf(ChatBackgroundState(null, readDim(), readMessageOpacity(), readGlassEnabled(), readResizeWithInput()))
-    }
-    var filename by remember(prefs) { mutableStateOf(prefs.getString(ChatBackgroundPolicy.FILE_KEY, null)) }
-    var refresh by remember(prefs) { mutableIntStateOf(0) }
-    DisposableEffect(prefs) {
-        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-            if (key == null || key == ChatBackgroundPolicy.FILE_KEY) {
-                filename = prefs.getString(ChatBackgroundPolicy.FILE_KEY, null)
-                if (filename == null) state.value = state.value.copy(file = null)
-                refresh++
-            }
-            if (key == null || key == ChatBackgroundPolicy.DIM_KEY) {
-                state.value = state.value.copy(dim = readDim())
-            }
-            if (key == null || key == ChatBackgroundPolicy.MESSAGE_OPACITY_KEY) {
-                state.value = state.value.copy(messageOpacity = readMessageOpacity())
-            }
-            if (key == null || key == ChatBackgroundPolicy.GLASS_ENABLED_KEY) {
-                state.value = state.value.copy(glassEnabled = readGlassEnabled())
-            }
-            if (key == null || key == ChatBackgroundPolicy.RESIZE_WITH_INPUT_KEY) {
-                state.value = state.value.copy(resizeWithInput = readResizeWithInput())
-            }
-        }
-        prefs.registerOnSharedPreferenceChangeListener(listener)
-        filename = prefs.getString(ChatBackgroundPolicy.FILE_KEY, null)
-        state.value = state.value.copy(
-            dim = readDim(), messageOpacity = readMessageOpacity(),
-            glassEnabled = readGlassEnabled(), resizeWithInput = readResizeWithInput(),
-        )
-        refresh++
-        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
-    }
-    LaunchedEffect(prefs, filename, refresh) {
-        val checked = withContext(Dispatchers.IO) {
-            ChatBackgroundStore.file(context, filename)?.takeIf { it.isFile && it.canRead() }
-        }
-        state.value = state.value.copy(file = checked)
-    }
-    return state
+    val catalog = rememberWallpaperCatalog()
+    return remember(catalog) { derivedStateOf { catalog.value.chatState() } }
 }
 
 /**
@@ -161,22 +109,47 @@ private fun rememberOwnedChatBackgroundState(): State<ChatBackgroundState> {
 @Composable
 fun ChatBackgroundLayer(modifier: Modifier = Modifier) {
     val state by rememberChatBackgroundState()
-    Wallpaper(state.file, state.dim, modifier)
+    Wallpaper(state.wallpaper(), state.dim, modifier)
 }
 
+private fun ChatBackgroundState.wallpaper() = ResolvedWallpaper(file, bundledAsset, wallpaperIsDark)
+
 @Composable
-private fun Wallpaper(file: File?, dim: Float, modifier: Modifier) {
+internal fun Wallpaper(
+    wallpaper: ResolvedWallpaper,
+    dim: Float,
+    modifier: Modifier,
+    maskIsDark: Boolean? = wallpaper.isDark,
+) {
+    // If an on-disk image fails to decode, retry the bundled image for this slot only.
+    var customFailed by remember(wallpaper) { mutableStateOf(false) }
+    var bundledFailed by remember(wallpaper) { mutableStateOf(false) }
+    val model: Any? = wallpaper.file?.takeUnless { customFailed } ?: wallpaper.bundledAsset?.takeUnless { bundledFailed }
+    var loaded by remember(model) { mutableStateOf(false) }
     Box(modifier) {
-        if (file != null) {
+        if (model != null) {
             AsyncImage(
-                model = file,
+                model = model,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
+                onSuccess = { loaded = true },
+                onError = { if (model is File) customFailed = true else bundledFailed = true },
             )
-            Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface.copy(alpha = dim)))
+            if (loaded) {
+                if (maskIsDark == null) {
+                    WallpaperMask(dim)
+                } else {
+                    MinisAppearance(darkTheme = maskIsDark) { WallpaperMask(dim) }
+                }
+            }
         }
     }
+}
+
+@Composable
+private fun WallpaperMask(dim: Float) {
+    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface.copy(alpha = dim)))
 }
 
 /** Drop directly into AppearanceScreen's SettingsScaffold content. No extra Scaffold/scroll. */
@@ -184,11 +157,12 @@ private fun Wallpaper(file: File?, dim: Float, modifier: Modifier) {
 fun ChatBackgroundSettings() {
     val context = LocalContext.current
     val application = context.applicationContext
-    val state by rememberChatBackgroundState()
+    val catalog by rememberWallpaperCatalog()
+    val state = catalog.chatState()
     val busy by ChatBackgroundStore.busy.collectAsState()
     val scope = rememberCoroutineScope()
     var working by remember { mutableStateOf(false) }
-    var picking by remember { mutableStateOf(false) }
+    var pickingSlotName by rememberSaveable { mutableStateOf<String?>(null) }
     var draftDim by remember { mutableFloatStateOf(state.dim) }
     var dragging by remember { mutableStateOf(false) }
     var draftMessageOpacity by remember { mutableFloatStateOf(state.messageOpacity) }
@@ -223,10 +197,29 @@ fun ChatBackgroundSettings() {
         }
     }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        picking = false
-        if (uri != null) runOperation { ChatBackgroundStore.importImage(application, uri) }
+        val slot = WallpaperSlot.entries.firstOrNull { it.name == pickingSlotName }
+        pickingSlotName = null
+        if (uri != null && slot != null) runOperation { ChatBackgroundStore.importImage(application, slot, uri) }
     }
-    val enabled = !busy && !working && !picking
+    val enabled = !busy && !working && pickingSlotName == null
+    fun choose(slot: WallpaperSlot) {
+        pickingSlotName = slot.name
+        try {
+            picker.launch("image/*")
+        } catch (cancelled: CancellationException) {
+            pickingSlotName = null
+            throw cancelled
+        } catch (_: Exception) {
+            pickingSlotName = null
+            error(R.string.chat_background_error_picker)
+        }
+    }
+    val onMode: (WallpaperSurface, WallpaperMode) -> Unit = { surface, mode ->
+        runOperation { ChatBackgroundStore.setWallpaperMode(application, surface, mode) }
+    }
+    val onRemove: (WallpaperSlot) -> Unit = { slot ->
+        runOperation { ChatBackgroundStore.remove(application, slot) }
+    }
     SettingsSection(
         header = stringResource(R.string.chat_background_title),
         footer = stringResource(R.string.chat_background_footer),
@@ -244,33 +237,8 @@ fun ChatBackgroundSettings() {
             onCheckedChange = { value -> runOperation { ChatBackgroundStore.setResizeWithInput(application, value) } },
             enabled = enabled,
         )
-        SettingsValueRow(
-            title = stringResource(R.string.chat_background_choose),
-            subtitle = stringResource(R.string.chat_background_image_limit),
-            value = stringResource(
-                if (busy || working) R.string.chat_background_working
-                else if (state.hasImage) R.string.chat_background_selected
-                else R.string.chat_background_none,
-            ),
-            icon = Icons.Outlined.Image,
-            onClick = if (enabled) ({
-                picking = true
-                try { picker.launch("image/*") }
-                catch (cancelled: CancellationException) { throw cancelled }
-                catch (_: Exception) {
-                    picking = false
-                    error(R.string.chat_background_error_picker)
-                }
-            }) else null,
-            showDivider = state.hasImage,
-        )
-        if (state.hasImage) {
-            SettingsValueRow(
-                title = stringResource(R.string.chat_background_remove),
-                value = "",
-                icon = Icons.Outlined.DeleteOutline,
-                onClick = if (enabled) ({ runOperation { ChatBackgroundStore.remove(application) } }) else null,
-            )
+        WallpaperSlotSettings(WallpaperSurface.CHAT, catalog, enabled, busy || working, onMode, ::choose, onRemove)
+        if (catalog.hasAnyImage(WallpaperSurface.CHAT)) {
             Column(Modifier.fillMaxWidth().padding(16.dp)) {
                 Text(
                     stringResource(R.string.chat_background_dim, (draftDim * 100).roundToInt()),
@@ -306,6 +274,94 @@ fun ChatBackgroundSettings() {
         // One shared preview for wallpaper, dim, message opacity, glass and resizing.
         ChatAppearancePreview(state, draftDim, draftMessageOpacity)
     }
+    SettingsSection(header = stringResource(R.string.home_wallpaper_title)) {
+        val followsChat = catalog.appearance.choices.homeFollowsChat
+        SettingsSwitchRow(
+            title = stringResource(R.string.home_wallpaper_follow_chat),
+            checked = followsChat,
+            onCheckedChange = { value -> runOperation { ChatBackgroundStore.setHomeFollowsChat(application, value) } },
+            enabled = enabled,
+            showDivider = !followsChat,
+        )
+        if (!followsChat) {
+            WallpaperSlotSettings(WallpaperSurface.HOME, catalog, enabled, busy || working, onMode, ::choose, onRemove)
+        }
+    }
+}
+
+private fun WallpaperCatalog.hasAnyImage(surface: WallpaperSurface): Boolean =
+    listOf(surface.light, surface.dark).any { customFile(it) != null || bundledAssets[it] != null }
+
+private val WallpaperMode.labelRes: Int
+    get() = when (this) {
+        WallpaperMode.SYSTEM -> R.string.wallpaper_mode_system
+        WallpaperMode.LIGHT -> R.string.wallpaper_mode_light
+        WallpaperMode.DARK -> R.string.wallpaper_mode_dark
+    }
+
+@Composable
+private fun WallpaperSlotSettings(
+    surface: WallpaperSurface,
+    catalog: WallpaperCatalog,
+    enabled: Boolean,
+    saving: Boolean,
+    onMode: (WallpaperSurface, WallpaperMode) -> Unit,
+    onChoose: (WallpaperSlot) -> Unit,
+    onRemove: (WallpaperSlot) -> Unit,
+) {
+    var menuOpen by remember { mutableStateOf(false) }
+    val mode = catalog.appearance.choices.mode(surface)
+    Box {
+        SettingsValueRow(
+            title = stringResource(R.string.wallpaper_mode_title),
+            value = stringResource(mode.labelRes),
+            onClick = if (enabled) ({ menuOpen = true }) else null,
+        )
+        DropdownMenu(expanded = menuOpen && enabled, onDismissRequest = { menuOpen = false }) {
+            WallpaperMode.entries.forEach { option ->
+                DropdownMenuItem(
+                    text = { Text(stringResource(option.labelRes)) },
+                    onClick = {
+                        menuOpen = false
+                        if (mode != option) onMode(surface, option)
+                    },
+                )
+            }
+        }
+    }
+    for (slot in listOf(surface.light, surface.dark)) {
+        val canRemove = slot in catalog.appearance.choices.filenames
+        val hasBuiltIn = slot in catalog.bundledAssets
+        val imageLabel = if (slot.isDark) R.string.wallpaper_choose_dark else R.string.wallpaper_choose_light
+        SettingsValueRow(
+            title = stringResource(imageLabel),
+            subtitle = stringResource(R.string.chat_background_image_limit),
+            value = stringResource(when {
+                saving -> R.string.chat_background_working
+                catalog.customFile(slot) != null -> R.string.chat_background_selected
+                hasBuiltIn -> R.string.wallpaper_bundled
+                else -> R.string.chat_background_none
+            }),
+            icon = Icons.Outlined.Image,
+            onClick = if (enabled) ({ onChoose(slot) }) else null,
+            showDivider = canRemove || !slot.isDark,
+        )
+        if (canRemove) {
+            val resetLabel = when {
+                hasBuiltIn && slot.isDark -> R.string.wallpaper_reset_dark
+                hasBuiltIn -> R.string.wallpaper_reset_light
+                slot.isDark -> R.string.wallpaper_remove_dark
+                else -> R.string.wallpaper_remove_light
+            }
+            SettingsValueRow(
+                title = stringResource(resetLabel),
+                value = "",
+                icon = Icons.Outlined.DeleteOutline,
+                onClick = if (enabled) ({ onRemove(slot) }) else null,
+                showDivider = !slot.isDark,
+            )
+        }
+    }
 }
 
 /** Isolated render state: never samples the real chat or another settings preview. */
@@ -329,10 +385,10 @@ private fun ChatAppearancePreview(state: ChatBackgroundState, dim: Float, messag
                 Box(Modifier.fillMaxSize()
                     .padding(bottom = if (state.resizeWithInput && keyboardVisible) 88.dp else 0.dp)
                     .chatGlassSource(zIndex = 0f)) {
-                    Wallpaper(state.file, dim, Modifier.fillMaxSize())
+                    Wallpaper(state.wallpaper(), dim, Modifier.fillMaxSize())
                 }
                 val resolvedPreviewStyle = resolveMessageBackplateStyle(state.hasImage,
-                    MaterialTheme.colorScheme.background.luminance() < 0.5f, messageOpacity)
+                    state.wallpaperIsDark ?: (MaterialTheme.colorScheme.background.luminance() < 0.5f), messageOpacity)
                 val previewStyle = if (state.hasImage) resolvedPreviewStyle else resolvedPreviewStyle.copy(
                     background = androidx.compose.ui.graphics.Color.Transparent,
                     text = MaterialTheme.colorScheme.onSurface,

@@ -37,7 +37,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -56,7 +55,6 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DriveFileMove
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.FolderOff
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -180,6 +178,9 @@ import androidx.compose.ui.unit.sp
 import com.openminis.app.R
 import com.openminis.app.data.db.ChatSessionEntity
 import com.openminis.app.data.db.FolderEntity
+import com.openminis.app.ui.chat.WallpaperSurface
+import com.openminis.app.ui.chat.Wallpaper
+import com.openminis.app.ui.chat.rememberWallpaperCatalog
 import com.openminis.app.ui.theme.ChatColors
 import com.openminis.app.ui.theme.minisFabColor
 import com.openminis.app.data.repository.ChatRepository
@@ -967,6 +968,11 @@ fun SessionListScreen(
     val scheduledBadgeCount = com.openminis.app.scheduled.ScheduledTaskStore
         .homeBadgeCount(scheduledTaskCount, showScheduledBadge)
 
+    val homeCatalog by rememberWallpaperCatalog()
+    val homeWallpaper = homeCatalog.resolve(WallpaperSurface.HOME)
+    val homeRowBackground = if (homeWallpaper.hasImage) {
+        MaterialTheme.colorScheme.surface.copy(alpha = 0.85f)
+    } else null
     Scaffold(
         topBar = {
             TopAppBar(
@@ -1126,6 +1132,9 @@ fun SessionListScreen(
                 .fillMaxSize()
                 .padding(padding),
         ) {
+            // The Scaffold supplies the plain fallback; the image sits beneath all body content.
+            // Keep the mask in the app palette because home text follows the app theme.
+            Wallpaper(homeWallpaper, homeCatalog.appearance.dim, Modifier.matchParentSize(), maskIsDark = null)
             // Main content — render an empty frame until the first DB
             // emission lands. Otherwise `sessions.isEmpty()` reads true for
             // the brief window before Room delivers real data and the
@@ -1302,7 +1311,7 @@ fun SessionListScreen(
                                         session.id == selectedSessionId ->
                                             MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
                                         inFolder -> Color.Transparent
-                                        else -> null
+                                        else -> homeRowBackground
                                     },
                                     isFolderMember = inFolder,
                                 )

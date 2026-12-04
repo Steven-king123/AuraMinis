@@ -80,48 +80,41 @@ class AppearanceCopy43Test {
                 assertTrue(lower.contains("all chats") && lower.contains("device") && lower.contains("model"))
                 assertTrue(lower.contains("not sent") || lower.contains("never sent"))
             }
-            // The implementation may choose its own new resource name for this short hint.
-            val choose = settings.substringAfter("R.string.chat_background_choose")
-                .substringBefore("R.string.chat_background_remove")
-            val chooseCopy = Regex("R\\.string\\.(\\w+)").findAll(choose)
-                .map { text(copy, it.groupValues[1]) }.toList()
+            val hint = text(copy, "chat_background_image_limit")
             assertTrue("$locale: picker row needs a short 20 MB limit hint",
-                chooseCopy.any { Regex("20\\s*MB", RegexOption.IGNORE_CASE).containsMatchIn(it) && it.length <= 65 })
+                Regex("20\\s*MB", RegexOption.IGNORE_CASE).containsMatchIn(hint) && hint.length <= 65)
+            assertTrue(settings.contains("subtitle = stringResource(R.string.chat_background_image_limit)"))
         }
     }
 
     @Test fun copyChangesPreserveSettingsActionsStatusErrorsAndPreview() {
-        listOf("val state by rememberChatBackgroundState()", "ChatBackgroundStore.busy.collectAsState()",
-            "ActivityResultContracts.GetContent()", "ChatBackgroundStore.importImage(application, uri)",
+        listOf("val catalog by rememberWallpaperCatalog()", "ChatBackgroundStore.busy.collectAsState()",
+            "ActivityResultContracts.GetContent()", "ChatBackgroundStore.importImage(application, slot, uri)",
             "ChatBackgroundStore.setGlassEnabled(application, value)",
             "ChatBackgroundStore.setResizeWithInput(application, value)",
-            "ChatBackgroundStore.remove(application)", "ChatBackgroundStore.setDim(application, value)",
+            "ChatBackgroundStore.remove(application, slot)", "ChatBackgroundStore.setDim(application, value)",
             "ChatBackgroundStore.setMessageOpacity(application, value)",
             "R.string.chat_background_working", "R.string.chat_background_selected", "R.string.chat_background_none",
             "R.string.chat_background_error_generic", "R.string.chat_background_error_picker",
             "ChatAppearancePreview(state, draftDim, draftMessageOpacity)", "valueRange = 0f..1f").forEach {
-            assertTrue("copy-only change must preserve $it", settings.contains(it))
+            assertTrue("wallpaper settings must retain $it", settings.contains(it))
         }
-        val imageOnly = settings.indexOf("if (state.hasImage)")
+        val imageOnly = settings.indexOf("if (catalog.hasAnyImage(WallpaperSurface.CHAT))")
         val opacity = settings.indexOf("R.string.chat_message_opacity,")
         assertTrue("opacity remains image-dependent", imageOnly >= 0 && opacity > imageOnly)
         assertTrue(settings.contains("catch (cancelled: CancellationException)"))
         assertTrue(settings.contains("throw cancelled"))
     }
 
-    @Test fun dev42WallpaperSharedStateAndPreviewRemainByteStable() {
-        // Baselines read from the completed local minis-dev-42 tree; embedded so CI needs no sibling checkout.
-        assertEquals("state ownership, IO and Wallpaper are outside the Dev43 copy scope",
-            "bc9a0d4f3ea23466d3b5ed665bd75c02e6299596a85b0160d159c69a57a9f171",
-            digest(between("data class ChatBackgroundState(", "/** Drop directly")))
-        assertEquals("preview rendering must not change during copy simplification",
-            "2b4e9fa20be349d3bd430a55e81944aa27697f15456e320df80f4a13cae1e7ba",
-            digest(background.substring(background.indexOf("private fun ChatAppearancePreview("))))
-        mapOf(
-            "ui/chat/ChatBackgroundStore.kt" to "deed11800300cac8ba424b492fae158bfb135c58ef39d7b80fe8a88a14033286",
-            "ui/chat/ChatGlass.kt" to "0e5d8d04d5e54225d11d52e993e75a7d1d26694f029f01a3dcc5589cb358cbbf",
-            "ui/chat/ChatMessageBackplate.kt" to "53c359af26bd6f0ce8cbf2b9d213aa8dd7f78e76427e3ef31f386c28e1c9b810",
-        ).forEach { (path, expected) -> assertEquals("Dev42 render/storage core: $path", expected, digest(ProductionSources.read(path))) }
+    @Test fun wallpaperSlotsKeepExistingGlassAndPreviewEffects() {
+        assertEquals("The glass implementation is unchanged",
+            "0e5d8d04d5e54225d11d52e993e75a7d1d26694f029f01a3dcc5589cb358cbbf",
+            digest(ProductionSources.read("ui/chat/ChatGlass.kt")))
+        val preview = background.substring(background.indexOf("private fun ChatAppearancePreview("))
+        listOf("ChatGlassHost(enabled = state.glassEnabled)", "state.resizeWithInput && keyboardVisible",
+            "Wallpaper(state.wallpaper(), dim", "resolveMessageBackplateStyle(state.hasImage").forEach {
+            assertTrue("preview must retain $it", preview.contains(it))
+        }
     }
 
     @Test fun dev42MemoryAlgorithmsDefaultsApiSupportAndPersistenceAreUntouched() {

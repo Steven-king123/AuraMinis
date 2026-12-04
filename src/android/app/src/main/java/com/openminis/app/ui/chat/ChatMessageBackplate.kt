@@ -40,12 +40,11 @@ internal fun resolveMessageBackplateStyle(
 
 @Composable
 fun messageBackplateStyle(): MessageBackplateStyle {
-    // hasImage is based on the background store's IO-validated readable file.
+    // The selected slot carries its light/dark intent independently of the app theme.
     val state by rememberChatBackgroundState()
     return resolveMessageBackplateStyle(
         hasImage = state.hasImage,
-        // Follow the actual app theme (including an explicit appearance override).
-        dark = MaterialTheme.colorScheme.background.luminance() < 0.5f,
+        dark = state.wallpaperIsDark ?: (MaterialTheme.colorScheme.background.luminance() < 0.5f),
         opacity = state.messageOpacity,
     )
 }

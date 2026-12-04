@@ -1,6 +1,7 @@
 package com.openminis.app.ui.chat
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
@@ -55,12 +56,16 @@ internal object ChatBackgroundStore {
     fun file(context: Context, name: String?): File? =
         name?.takeIf(ChatBackgroundPolicy::validName)?.let { File(directory(context), it) }
 
+    /** IO only. Do not decode or keep bitmap data just to resolve a slot. */
+    fun readableFile(context: Context, name: String): File? =
+        file(context, name)?.takeIf { it.isFile && it.canRead() }
+
     private suspend fun <T> operation(block: suspend () -> T): T = mutex.withLock {
         busy.value = true
         try { block() } finally { busy.value = false }
     }
 
-    suspend fun importImage(context: Context, uri: Uri) = operation {
+    suspend fun importImage(context: Context, slot: WallpaperSlot, uri: Uri) = operation {
         withContext(Dispatchers.IO) {
             val dir = directory(context)
             if (!dir.isDirectory && !dir.mkdirs()) throw IOException("Private directory unavailable")
@@ -96,18 +101,9 @@ internal object ChatBackgroundStore {
                 currentCoroutineContext().ensureActive()
                 // Once publication starts, cancellation cannot leave a dangling preference.
                 withContext(NonCancellable) {
-                    val prefs = getAppearancePrefs(context)
-                    val old = prefs.getString(ChatBackgroundPolicy.FILE_KEY, null)
-                    if (!prefs.edit().putString(ChatBackgroundPolicy.FILE_KEY, target.name).commit()) {
-                        // commit() may change in-memory values even on a disk failure.
-                        prefs.edit().apply {
-                            if (old == null) remove(ChatBackgroundPolicy.FILE_KEY)
-                            else putString(ChatBackgroundPolicy.FILE_KEY, old)
-                        }.commit()
-                        throw IOException("Cannot save wallpaper preference")
-                    }
+                    val obsolete = publishSlot(context, slot, target.name)
                     published = true
-                    file(context, old)?.delete()
+                    obsolete?.delete()
                 }
             } finally {
                 source.delete()
@@ -116,18 +112,42 @@ internal object ChatBackgroundStore {
         }
     }
 
-    suspend fun remove(context: Context) = operation {
+    suspend fun remove(context: Context, slot: WallpaperSlot) = operation {
         withContext(Dispatchers.IO) {
             currentCoroutineContext().ensureActive()
-            withContext(NonCancellable) {
-                val prefs = getAppearancePrefs(context)
-                val old = prefs.getString(ChatBackgroundPolicy.FILE_KEY, null)
-                if (!prefs.edit().remove(ChatBackgroundPolicy.FILE_KEY).commit()) {
-                    if (old != null) prefs.edit().putString(ChatBackgroundPolicy.FILE_KEY, old).commit()
-                    throw IOException("Cannot remove wallpaper preference")
-                }
-                file(context, old)?.delete()
-            }
+            withContext(NonCancellable) { publishSlot(context, slot, null)?.delete() }
+        }
+    }
+
+    /** Under the store mutex. Shared legacy files must survive until the last slot releases them. */
+    private fun publishSlot(context: Context, slot: WallpaperSlot, name: String?): File? {
+        val prefs = getAppearancePrefs(context)
+        fun read(key: String) = prefs.getString(key, null)
+        val old = WallpaperPreferencePolicy.filenames(::read)[slot]
+        val changes = WallpaperPreferencePolicy.fileEdits(slot, name, ::read)
+        commitStrings(prefs, changes)
+        return file(context, old?.takeIf { it !in WallpaperPreferencePolicy.filenames(::read).values })
+    }
+
+    suspend fun setWallpaperMode(context: Context, surface: WallpaperSurface, mode: WallpaperMode) = operation {
+        withContext(Dispatchers.IO) {
+            currentCoroutineContext().ensureActive()
+            withContext(NonCancellable) { commitStrings(getAppearancePrefs(context), mapOf(surface.modeKey to mode.name)) }
+        }
+    }
+
+    suspend fun setHomeFollowsChat(context: Context, value: Boolean) =
+        setBoolean(context, WallpaperPreferencePolicy.HOME_FOLLOWS_CHAT_KEY, value, default = true)
+
+    private fun commitStrings(prefs: SharedPreferences, changes: Map<String, String?>) {
+        fun write(values: Map<String, String?>) = prefs.edit().apply {
+            values.forEach { (key, value) -> if (value == null) remove(key) else putString(key, value) }
+        }.commit()
+        val before = changes.keys.associateWith { prefs.getString(it, null) }
+        if (!write(changes)) {
+            // commit() may change in-memory values even on a disk failure.
+            write(before)
+            throw IOException("Cannot save wallpaper preference")
         }
     }
 

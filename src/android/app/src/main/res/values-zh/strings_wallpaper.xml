@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="home_wallpaper_title">主页背景</string>
+    <string name="home_wallpaper_follow_chat">跟随聊天背景</string>
+    <string name="wallpaper_mode_title">背景模式</string>
+    <string name="wallpaper_mode_system">跟随系统</string>
+    <string name="wallpaper_mode_light">始终浅色</string>
+    <string name="wallpaper_mode_dark">始终深色</string>
+    <string name="wallpaper_choose_light">浅色背景</string>
+    <string name="wallpaper_choose_dark">深色背景</string>
+    <string name="wallpaper_bundled">内置</string>
+    <string name="wallpaper_reset_light">使用内置浅色背景</string>
+    <string name="wallpaper_reset_dark">使用内置深色背景</string>
+    <string name="wallpaper_remove_light">移除浅色背景</string>
+    <string name="wallpaper_remove_dark">移除深色背景</string>
+</resources>

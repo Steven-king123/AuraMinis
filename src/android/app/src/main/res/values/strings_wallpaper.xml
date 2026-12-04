@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="home_wallpaper_title">Home wallpaper</string>
+    <string name="home_wallpaper_follow_chat">Follow chat wallpaper</string>
+    <string name="wallpaper_mode_title">Wallpaper mode</string>
+    <string name="wallpaper_mode_system">Follow system</string>
+    <string name="wallpaper_mode_light">Always light</string>
+    <string name="wallpaper_mode_dark">Always dark</string>
+    <string name="wallpaper_choose_light">Light wallpaper</string>
+    <string name="wallpaper_choose_dark">Dark wallpaper</string>
+    <string name="wallpaper_bundled">Built-in</string>
+    <string name="wallpaper_reset_light">Use built-in light wallpaper</string>
+    <string name="wallpaper_reset_dark">Use built-in dark wallpaper</string>
+    <string name="wallpaper_remove_light">Remove light wallpaper</string>
+    <string name="wallpaper_remove_dark">Remove dark wallpaper</string>
+</resources>
