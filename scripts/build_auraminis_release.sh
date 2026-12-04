@@ -19,4 +19,5 @@ cd "$ROOT/src/android"
  --tests 'com.openminis.app.ui.settings.MemoryModelPickerPolicyTest' \
  --tests 'com.openminis.app.ui.settings.Aura*Test' \
  --tests 'com.openminis.app.release.ReleaseIdentityTest' \
+ --tests 'com.openminis.app.release.AuraMinisReleasePolicyTest' \
  :app:assembleGithubRelease
