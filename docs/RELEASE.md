@@ -14,15 +14,20 @@
 
 ## 构建
 
-完整工具链、原生依赖及 rootfs 准备请先阅读 [BUILDING.md](../BUILDING.md)。不能仅下载 Android 源码就假设 Linux 发行输入已齐全。
+### GitHub Actions 手动构建 / Manual GitHub Actions build
+
+在仓库的 **Actions → AuraMinis Android release build (unsigned) → Run workflow** 中选择要构建的分支。推送提交、打标签或提交 PR 不会触发构建。工作流在 GitHub 托管的 `ubuntu-24.04` 上执行定向 JVM 测试和 `githubRelease` 打包，产物为未签名 APK、校验和、提交 ID、R8 mapping 和原生符号。它不签名、不发布 Release，也不需要 Simone 服务器。
+
+In **Actions → AuraMinis Android release build (unsigned) → Run workflow**, select the branch to build. Pushes, tags, and pull requests do not trigger builds. A GitHub-hosted `ubuntu-24.04` runner executes targeted JVM tests and assembles `githubRelease`, then uploads the unsigned APK, checksum, source commit, R8 mapping, and native symbols. It does not sign or publish a release, and does not use Simone.
+
+### 独立构建 / Standalone build
+
+完整工具链和原生依赖准备请先阅读 [BUILDING.md](../BUILDING.md)。正式版使用 JDK 17、SDK 36、NDK `28.0.13004108`、CMake `3.22.1`，GitHub 工作流使用 Go 1.26。
 
 原生输入就绪后：
 
 ```sh
-cd src/android
-# 本次构建使用 JDK17、SDK36、NDK28.0.13004108、CMake3.22.1。
-# 多版本NDK环境可在独立工作区显式设置 ndkVersion，勿改用户全局配置。
-./gradlew --no-daemon --max-workers=1 :app:assembleGithubRelease
+bash scripts/build_auraminis_release.sh
 ```
 
 Release 已启用 R8，`DEBUG` / `DEV_TOOLS` 为 false；没有额外声称已开启资源 shrink。输出位于 `app/build/outputs/apk/github/release/app-github-release-unsigned.apk`。不要使用历史 legacy 输出目录中的旧 APK。

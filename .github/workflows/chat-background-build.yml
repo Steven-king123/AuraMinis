@@ -1,131 +1,128 @@
-# Dev builds now run on the configured private server. Keep this legacy
-# workflow manual-only: pushing source must not start a GitHub-hosted build.
-# This legacy workflow does not use the stable private Dev signing key.
-name: Legacy memory test APK (manual only)
+# Keep this workflow path so it can be dispatched from a migration branch
+# while the existing workflow is still registered on the default branch.
+name: AuraMinis Android release build (unsigned)
 on:
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: wallpaper-apk-${{ github.ref }}
-  cancel-in-progress: true
+  group: auraminis-android-release-${{ github.ref }}
+  cancel-in-progress: false
 jobs:
   build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
     env:
       ANDROID_NDK_VERSION: '28.0.13004108'
-      GRADLE_OPTS: '-Dorg.gradle.daemon=false'
       GOMAXPROCS: '2'
       GOFLAGS: '-p=2'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - name: Fetch Android PRoot submodule only
+      - name: Check out the pinned Android PRoot submodule
         run: git submodule update --init --depth 1 deps/proot
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
         with:
           distribution: temurin
           java-version: '17'
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version: '1.26.x'
-          cache-dependency-path: deps/rclone-mobile/go.sum
-      - uses: android-actions/setup-android@v3
+          cache: false
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
         with:
           packages: 'platform-tools'
           log-accepted-android-sdk-licenses: false
-      - name: Install pinned Android tools
+      - name: Install Android tools
         run: |
+          df -h "$GITHUB_WORKSPACE"
           sdkmanager 'platforms;android-36' 'build-tools;35.0.0' 'cmake;3.22.1' "ndk;$ANDROID_NDK_VERSION"
-          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$ANDROID_NDK_VERSION" >> "$GITHUB_ENV"
-          echo "ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/$ANDROID_NDK_VERSION" >> "$GITHUB_ENV"
-      - uses: gradle/actions/setup-gradle@v4
-      - name: Cache native dependencies and stable test signing key
-        uses: actions/cache@v4
-        with:
-          path: |
-            deps/build
-            deps/talloc
-            src/android/app/libs/rclone.aar
-            src/android/app/src/main/assets/proot-aarch64
-            src/android/app/src/main/assets/alpine-minirootfs.tar.gz
-            src/android/app/src/main/jniLibs/arm64-v8a/libproot.so
-            ~/.android/debug.keystore
-          key: wallpaper-native-v1-${{ runner.os }}-ndk28-go126-${{ hashFiles('deps/rclone-mobile/**', 'deps/build_proot.sh', 'deps/build_rclone_android.sh', 'scripts/prepare_android_sandbox.sh', '.gitmodules') }}
+          printf 'ANDROID_NDK_HOME=%s/ndk/%s\n' "$ANDROID_HOME" "$ANDROID_NDK_VERSION" >> "$GITHUB_ENV"
+          printf 'ANDROID_NDK_ROOT=%s/ndk/%s\n' "$ANDROID_HOME" "$ANDROID_NDK_VERSION" >> "$GITHUB_ENV"
       - name: Build PRoot and prepare Alpine
         run: |
           bash deps/build_proot.sh
           bash scripts/prepare_android_sandbox.sh
+          assets=src/android/app/src/main/assets
+          printf '%s  %s\n' ead8a4b37867bd19e7417dd078748e2312c0aea364403d96758d63ea8ff261ea \
+            "$assets/alpine-minirootfs.tar.gz" | sha256sum --check --strict
+          gzip -d "$assets/alpine-minirootfs.tar.gz"
       - name: Build rclone and embedded Tailscale
         run: |
-          if [ ! -s src/android/app/libs/rclone.aar ]; then
-            cd deps/rclone-mobile
-            MOBILE_VERSION=$(go list -m -f '{{.Version}}' golang.org/x/mobile)
-            go install "golang.org/x/mobile/cmd/gomobile@$MOBILE_VERSION"
-            go install "golang.org/x/mobile/cmd/gobind@$MOBILE_VERSION"
-            gomobile init
-            cd ../..
-            bash deps/build_rclone_android.sh
-            mkdir -p src/android/app/libs
-            cp deps/build/rclone/rclone.aar src/android/app/libs/
+          pushd deps/rclone-mobile
+          version=$(go list -m -f '{{.Version}}' golang.org/x/mobile)
+          go install "golang.org/x/mobile/cmd/gomobile@$version"
+          gomobile init
+          # gomobile init installs gobind@latest; restore the go.mod pin.
+          go install "golang.org/x/mobile/cmd/gobind@$version"
+          popd
+          bash deps/build_rclone_android.sh
+          install -D -m 0644 deps/build/rclone/rclone.aar src/android/app/libs/rclone.aar
+          go clean -cache -modcache
+          df -h "$GITHUB_WORKSPACE"
+      - name: Run targeted JVM tests and assemble release
+        run: bash scripts/build_auraminis_release.sh
+      - name: Validate and stage unsigned release
+        run: |
+          build=src/android/app/build/outputs
+          apk="$build/apk/github/release/app-github-release-unsigned.apk"
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          test -s "$apk"
+          "$tools/aapt" dump badging "$apk" > apk-badging.txt
+          rg -q "^package: name='io\.github\.stevenking123\.auraminis' " apk-badging.txt
+          rg -q "^sdkVersion:'26'$" apk-badging.txt
+          rg -q "^native-code: 'arm64-v8a'\s*$" apk-badging.txt
+          if rg -q '^application-debuggable' apk-badging.txt; then
+            echo 'Unexpected debuggable APK' >&2
+            exit 1
           fi
-      - name: Save built native dependencies before Gradle
-        uses: actions/cache/save@v4
+          if "$tools/apksigner" verify "$apk"; then
+            echo 'Unexpected signed APK' >&2
+            exit 1
+          fi
+          python3 - "$apk" <<'PY'
+          import sys, tarfile, zipfile
+          with zipfile.ZipFile(sys.argv[1]) as apk:
+              if apk.testzip() is not None:
+                  sys.exit('APK ZIP integrity check failed')
+              required = [
+                  'assets/alpine-minirootfs.tar',
+                  'assets/proot-aarch64',
+                  'lib/arm64-v8a/libproot.so',
+                  'lib/arm64-v8a/libproot-loader.so',
+                  'lib/arm64-v8a/libproot-loader32.so',
+                  'lib/arm64-v8a/libgojni.so',
+              ]
+              for name in required:
+                  if not apk.getinfo(name).file_size:
+                      sys.exit(f'Empty APK entry: {name}')
+              with apk.open(required[0]) as data, tarfile.open(fileobj=data, mode='r|') as rootfs:
+                  if not any(item.name.removeprefix('./') == 'bin/busybox' and item.isfile() and item.size for item in rootfs):
+                      sys.exit('Alpine rootfs is missing BusyBox')
+          PY
+          mkdir release-artifacts
+          cp "$apk" release-artifacts/AuraMinis-unsigned.apk
+          cp "$build/mapping/githubRelease/mapping.txt" release-artifacts/
+          cp "$build/native-debug-symbols/githubRelease/native-debug-symbols.zip" release-artifacts/
+          cp apk-badging.txt release-artifacts/
+          printf '%s\n' "$GITHUB_SHA" > release-artifacts/source-commit.txt
+          (cd release-artifacts && sha256sum AuraMinis-unsigned.apk > SHA256SUMS)
+      - name: Upload unsigned build and diagnostics
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          path: |
-            deps/build
-            deps/talloc
-            src/android/app/libs/rclone.aar
-            src/android/app/src/main/assets/proot-aarch64
-            src/android/app/src/main/assets/alpine-minirootfs.tar.gz
-            src/android/app/src/main/jniLibs/arm64-v8a/libproot.so
-            ~/.android/debug.keystore
-          key: wallpaper-native-v1-${{ runner.os }}-ndk28-go126-${{ hashFiles('deps/rclone-mobile/**', 'deps/build_proot.sh', 'deps/build_rclone_android.sh', 'scripts/prepare_android_sandbox.sh', '.gitmodules') }}
-      - name: Configure isolated test installation
-        run: python3 scripts/configure_wallpaper_test.py
-      - name: Wallpaper static checks
-        run: python3 verify-chat-background.py
-      - name: Unit tests and APK
-        working-directory: src/android
-        run: |
-          chmod +x gradlew
-          ./gradlew --no-daemon --max-workers=1 '-Dorg.gradle.jvmargs=-Xmx6g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8' -Pkotlin.compiler.execution.strategy=in-process :app:testGithubDebugUnitTest --tests 'com.openminis.app.ui.chat.ChatBackgroundPolicyTest' --tests 'com.openminis.app.memory.*' :app:assembleGithubDebug
-      - name: Write APK checksum
-        if: ${{ !cancelled() && hashFiles('src/android/app/build/outputs/apk/github/debug/*.apk') != '' }}
-        run: |
-          APK=src/android/app/build/outputs/apk/github/debug/app-github-debug.apk
-          test -s "$APK"
-          sha256sum "$APK" > "$APK.sha256"
-      - name: Upload isolated test APK
-        if: ${{ !cancelled() && hashFiles('src/android/app/build/outputs/apk/github/debug/*.apk') != '' }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: Minis-advanced-memory-test-${{ github.run_number }}
-          path: |
-            src/android/app/build/outputs/apk/github/debug/*.apk
-            src/android/app/build/outputs/apk/github/debug/*.sha256
+          name: AuraMinis-unsigned-${{ github.run_id }}-${{ github.run_attempt }}
+          path: release-artifacts/
           if-no-files-found: error
-          retention-days: 7
-      - name: Record APK diagnostics (advisory only)
-        if: ${{ !cancelled() && hashFiles('src/android/app/build/outputs/apk/github/debug/*.apk') != '' }}
-        continue-on-error: true
-        run: python3 scripts/inspect_wallpaper_apk.py
-      - name: Upload APK diagnostics
-        if: ${{ !cancelled() && hashFiles('apk-diagnostics/*') != '' }}
-        uses: actions/upload-artifact@v4
+          retention-days: 14
+      - name: Upload targeted JVM test results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: wallpaper-apk-diagnostics-${{ github.run_number }}
-          path: apk-diagnostics/
-          retention-days: 7
-      - name: Upload test reports
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: wallpaper-test-reports-${{ github.run_number }}
-          path: |
-            src/android/app/build/reports/tests/
-            src/android/app/build/test-results/
+          name: AuraMinis-test-results-${{ github.run_id }}-${{ github.run_attempt }}
+          path: src/android/app/build/test-results/testGithubReleaseUnitTest/
           if-no-files-found: ignore
-          retention-days: 7
+          retention-days: 14
