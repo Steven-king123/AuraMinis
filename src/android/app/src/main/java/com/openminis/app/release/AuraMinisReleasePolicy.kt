@@ -16,9 +16,12 @@ internal object AuraMinisReleasePolicy {
     private const val MANUAL_MS = 60 * 1000L
     private val versionPattern = Regex("(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})")
 
-    private const val MIRROR_PREFIX = "<!-- auraminis-123-share:"
-    private val mirrorHosts = setOf("123pan.com", "www.123pan.com")
-    private val sharePath = Regex("/s/[A-Za-z0-9_-]{1,100}")
+    private const val MIRROR_PREFIX = "<!-- auraminis-139-share:"
+    private const val SHARE_HOST = "yun.139.com"
+    private const val LEGACY_SHARE_HOST = "caiyun.139.com"
+    private val shareId = Regex("[A-Za-z0-9_-]{1,128}")
+    private val webSharePath = Regex("/w/i/([A-Za-z0-9_-]{1,128})")
+    private val mobileShareRoute = Regex("/m/i\\?([A-Za-z0-9_-]{1,128})")
 
     data class Release(val tag: String, val mirrorUrl: String?) {
         val versionName: String get() = tag.removePrefix("v")
@@ -68,15 +71,36 @@ internal object AuraMinisReleasePolicy {
             return null
         }
         val host = uri.host?.lowercase() ?: return null
-        if (!uri.scheme.equals("https", ignoreCase = true) || host !in mirrorHosts ||
-            uri.rawUserInfo != null || uri.rawQuery != null || uri.rawFragment != null ||
+        if (!uri.scheme.equals("https", ignoreCase = true) || uri.rawUserInfo != null ||
             (uri.port != -1 && uri.port != 443)
         ) return null
-        // Enforce canonical authority and a single public share slug, not an API or direct download.
         val authority = if (uri.port == 443) "$host:443" else host
         if (!uri.rawAuthority.equals(authority, ignoreCase = true)) return null
-        val path = uri.rawPath?.takeIf(sharePath::matches) ?: return null
-        return "https://$host$path"
+
+        // The official web app uses fragment routes. Accept only a share ID in
+        // those routes, never arbitrary fragments, query parameters or redirects.
+        return when (host) {
+            SHARE_HOST -> {
+                if (uri.rawQuery != null) return null
+                val route = uri.rawFragment ?: return null
+                when (uri.rawPath) {
+                    "/shareweb/" -> route.takeIf(webSharePath::matches)?.let { "https://$SHARE_HOST/shareweb/#$it" }
+                    "/sharewap/" -> route.takeIf(mobileShareRoute::matches)?.let { "https://$SHARE_HOST/sharewap/#$it" }
+                    else -> null
+                }
+            }
+            LEGACY_SHARE_HOST -> {
+                if (uri.rawFragment != null) return null
+                val path = uri.rawPath
+                val query = uri.rawQuery
+                when {
+                    query == null && path != null && webSharePath.matches(path) -> "https://$SHARE_HOST/shareweb/#$path"
+                    path == "/m/i" && query != null && shareId.matches(query) -> "https://$SHARE_HOST/sharewap/#/m/i?$query"
+                    else -> null
+                }
+            }
+            else -> null
+        }
     }
 
     fun checkIsDue(now: Long, lastAttempt: Long, lastSucceeded: Boolean, manual: Boolean): Boolean {

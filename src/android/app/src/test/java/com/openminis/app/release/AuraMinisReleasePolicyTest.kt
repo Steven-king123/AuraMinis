@@ -39,27 +39,34 @@ class AuraMinisReleasePolicyTest {
     }
 
     @Test fun mirrorIsExplicitPerReleaseAndDoesNotReplaceGithub() {
-        val link = "https://www.123pan.com/s/TestSlug-1"
-        val latest = policy.parseRelease(release(body = "Notes\r\n<!-- auraminis-123-share: $link -->\r\n"))!!
+        val link = "https://yun.139.com/shareweb/#/w/i/TestShare_1"
+        val latest = policy.parseRelease(release(body = "Notes\r\n<!-- auraminis-139-share: $link -->\r\n"))!!
         assertEquals(link, latest.mirrorUrl)
         assertTrue(latest.githubUrl.startsWith(policy.RELEASES_URL))
-        assertEquals("https://123pan.com/s/slug", mirror("https://123pan.com:443/s/slug"))
+        assertEquals(link, mirror("https://yun.139.com:443/shareweb/#/w/i/TestShare_1"))
+        assertEquals(link, mirror("https://caiyun.139.com/w/i/TestShare_1"))
+        val mobile = "https://yun.139.com/sharewap/#/m/i?TestShare_1"
+        assertEquals(mobile, mirror(mobile))
+        assertEquals(mobile, mirror("https://caiyun.139.com/m/i?TestShare_1"))
         assertNull(policy.parseRelease(release(body = "Ordinary release note: $link"))!!.mirrorUrl)
-        assertNull(policy.parseRelease(release(body = "<!-- auraminis-123-share: $link -->\n<!-- auraminis-123-share: $link -->"))!!.mirrorUrl)
-        assertNull(policy.parseRelease(release(body = "<!-- auraminis-123-share: $link"))!!.mirrorUrl)
+        assertNull(policy.parseRelease(release(body = "<!-- auraminis-123-share: $link -->"))!!.mirrorUrl)
+        assertNull(policy.parseRelease(release(body = "<!-- auraminis-139-share: $link -->\n<!-- auraminis-139-share: $link -->"))!!.mirrorUrl)
+        assertNull(policy.parseRelease(release(body = "<!-- auraminis-139-share: $link"))!!.mirrorUrl)
     }
 
     @Test fun mirrorAllowlistRejectsUnsafeOrUnexpectedUrls() {
-        for (url in listOf("http://www.123pan.com/s/slug", "https://www.123pan.com.evil.example/s/slug",
-            "https://www.123pan.com@evil.example/s/slug", "https://x@www.123pan.com/s/slug",
-            "https://www.123pan.com:444/s/slug", "https://www.123pan.com:/s/slug",
-            "https://www.123pan.com/s/%2Fslug", "https://www.123pan.com/s/slug?pwd=1234",
-            "https://www.123pan.com/s/slug#frag", "https://www.123pan.com/s/../dl", "https://www.123pan.com/api/download",
-            "//www.123pan.com/s/slug", "https://www.123pan.com./s/slug", "https://www.123pan.com/s/slug.apk")) {
+        for (url in listOf("http://yun.139.com/shareweb/#/w/i/slug", "https://yun.139.com.evil.example/shareweb/#/w/i/slug",
+            "https://yun.139.com@evil.example/shareweb/#/w/i/slug", "https://x@yun.139.com/shareweb/#/w/i/slug",
+            "https://yun.139.com:444/shareweb/#/w/i/slug", "https://yun.139.com:/shareweb/#/w/i/slug",
+            "https://yun.139.com/shareweb/#/w/i/%2Fslug", "https://yun.139.com/shareweb/?pwd=1234#/w/i/slug",
+            "https://yun.139.com/shareweb/#/w/i/slug?pwd=1234", "https://yun.139.com/shareweb/#/w/i/../dl",
+            "https://yun.139.com/api/download", "https://yun.139.com/shareweb/#/m/i?slug", "https://yun.139.com/w/i/slug",
+            "//yun.139.com/shareweb/#/w/i/slug", "https://yun.139.com./shareweb/#/w/i/slug",
+            "https://caiyun.139.com/m/i?slug&next=example", "https://www.123pan.com/s/slug")) {
             assertNull(url, mirror(url))
             assertNull(url, policy.validatedRelease("v1.1.0", url)!!.mirrorUrl)
         }
-        assertNotNull(policy.parseRelease(release(body = "<!-- auraminis-123-share: http://invalid -->")))
+        assertNotNull(policy.parseRelease(release(body = "<!-- auraminis-139-share: http://invalid -->")))
     }
 
     @Test fun autoSuccessFailureAndManualHaveIndependentCooldowns() {
@@ -81,5 +88,5 @@ class AuraMinisReleasePolicyTest {
     private fun release(tag: String = "v1.1.0", body: String = "Release notes") = JSONObject()
         .put("tag_name", tag).put("draft", false).put("prerelease", false).put("body", body)
 
-    private fun mirror(url: String) = policy.parseRelease(release(body = "<!-- auraminis-123-share: $url -->"))!!.mirrorUrl
+    private fun mirror(url: String) = policy.parseRelease(release(body = "<!-- auraminis-139-share: $url -->"))!!.mirrorUrl
 }

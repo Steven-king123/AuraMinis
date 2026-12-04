@@ -10,6 +10,6 @@
     <string name="aura_release_too_soon">Checked recently. Please wait a minute before trying again.</string>
     <string name="aura_release_github">GitHub Releases</string>
     <string name="aura_release_available">New version available: %1$s</string>
-    <string name="aura_release_mirror">123 Cloud mirror</string>
+    <string name="aura_release_mirror">China Mobile Cloud Drive mirror</string>
     <string name="aura_release_footer">Checks read release information only. Links open externally; downloads and installation are manual.</string>
 </resources>

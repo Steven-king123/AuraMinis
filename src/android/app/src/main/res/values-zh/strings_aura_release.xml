@@ -10,6 +10,6 @@
     <string name="aura_release_too_soon">刚刚检查过，请稍等一分钟再试。</string>
     <string name="aura_release_github">GitHub 发布页</string>
     <string name="aura_release_available">有新版本：%1$s</string>
-    <string name="aura_release_mirror">123 云盘镜像</string>
+    <string name="aura_release_mirror">中国移动云盘</string>
     <string name="aura_release_footer">检查仅获取版本信息。链接在应用外打开，需手动下载和安装。</string>
 </resources>

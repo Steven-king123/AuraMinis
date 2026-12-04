@@ -10,6 +10,6 @@
     <string name="aura_release_too_soon">剛剛檢查過，請稍等一分鐘再試。</string>
     <string name="aura_release_github">GitHub 發布頁</string>
     <string name="aura_release_available">有新版本：%1$s</string>
-    <string name="aura_release_mirror">123 雲端硬碟鏡像</string>
+    <string name="aura_release_mirror">中國移動雲端硬碟</string>
     <string name="aura_release_footer">檢查只會取得版本資訊。連結會在應用程式外開啟，請手動下載和安裝。</string>
 </resources>
