@@ -2,7 +2,7 @@
 set -Eeuo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT/src/android"
-./gradlew --no-daemon --max-workers=1 '-Dorg.gradle.jvmargs=-Xmx6g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8' -Pkotlin.compiler.execution.strategy=in-process \
+./gradlew --no-daemon --max-workers="${AURA_GRADLE_WORKERS:-1}" '-Dorg.gradle.jvmargs=-Xmx6g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8' -Pkotlin.compiler.execution.strategy=in-process \
  :app:testGithubReleaseUnitTest \
  --tests 'com.openminis.app.memory.*' \
  --tests 'com.openminis.app.ui.chat.DisplayMath*Test' \

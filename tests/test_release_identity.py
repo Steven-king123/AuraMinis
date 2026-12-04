@@ -16,8 +16,8 @@ class ReleaseIdentityContracts(unittest.TestCase):
         gradle = (APP / 'build.gradle.kts').read_text()
         self.assertIn('namespace = "com.openminis.app"', gradle)
         self.assertIn(f'applicationId = "{ID}"', gradle)
-        self.assertIn('versionCode = 44', gradle)
-        self.assertIn('versionName = "1.0.0"', gradle)
+        self.assertIn('versionCode = 45', gradle)
+        self.assertIn('versionName = "1.1.0"', gradle)
         release = gradle.split('        release {', 1)[1].split('    flavorDimensions', 1)[0]
         for flag in ['isDebuggable = false', 'isMinifyEnabled = true', 'signingConfig = null',
                      'buildConfigField("boolean", "DEV_TOOLS", "false")']:

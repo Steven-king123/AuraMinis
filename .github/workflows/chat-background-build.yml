@@ -17,8 +17,9 @@ jobs:
         shell: bash
     env:
       ANDROID_NDK_VERSION: '28.0.13004108'
-      GOMAXPROCS: '2'
-      GOFLAGS: '-p=2'
+      AURA_GRADLE_WORKERS: '2'
+      GOMAXPROCS: '4'
+      GOFLAGS: '-p=4'
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -52,7 +53,17 @@ jobs:
           printf '%s  %s\n' ead8a4b37867bd19e7417dd078748e2312c0aea364403d96758d63ea8ff261ea \
             "$assets/alpine-minirootfs.tar.gz" | sha256sum --check --strict
           gzip -d "$assets/alpine-minirootfs.tar.gz"
+      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5
+        with:
+          cache-read-only: false
+      - name: Restore compiled rclone AAR
+        id: rclone-cache
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: src/android/app/libs/rclone.aar
+          key: auraminis-rclone-v1-${{ runner.os }}-${{ runner.arch }}-ndk${{ env.ANDROID_NDK_VERSION }}-go126-${{ hashFiles('deps/rclone-mobile/**', 'deps/build_rclone_android.sh') }}
       - name: Build rclone and embedded Tailscale
+        if: steps.rclone-cache.outputs.cache-hit != 'true'
         run: |
           pushd deps/rclone-mobile
           version=$(go list -m -f '{{.Version}}' golang.org/x/mobile)
