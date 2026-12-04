@@ -31,6 +31,8 @@ android {
     // Android 16 behavior changes; the Live Updates path is runtime-gated on
     // Build.VERSION.SDK_INT >= 36 (see DynamicIslandSupport / AgentForegroundService).
     compileSdk = 36
+    // Match the PRoot and gomobile toolchain on GitHub-hosted runners.
+    ndkVersion = "28.0.13004108"
 
     defaultConfig {
         applicationId = "io.github.stevenking123.auraminis"

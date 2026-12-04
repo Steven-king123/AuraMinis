@@ -222,8 +222,11 @@ cd src/android
 ./gradlew :app:installDebug           # install onto a connected device
 ```
 
-Release builds are configured with the debug signing config, so no keystore is
-required to produce one locally.
+For the AuraMinis release, use the manual GitHub Actions workflow or the
+standalone release script documented in [the release guide](docs/RELEASE.md).
+`githubRelease` produces an **unsigned** APK; only development variants use
+Android debug signing. Sign for distribution with the persistent release key
+outside the public workflow.
 
 ### Tests
 
