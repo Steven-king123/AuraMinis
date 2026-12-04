@@ -24,7 +24,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Check out the pinned Android PRoot submodule
-        run: git submodule update --init --depth 1 deps/proot
+        run: git submodule update --init --depth 1 deps/proot || git submodule update --init deps/proot
       - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
         with:
           distribution: temurin
@@ -40,6 +40,7 @@ jobs:
       - name: Install Android tools
         run: |
           df -h "$GITHUB_WORKSPACE"
+          free -h
           sdkmanager 'platforms;android-36' 'build-tools;35.0.0' 'cmake;3.22.1' "ndk;$ANDROID_NDK_VERSION"
           printf 'ANDROID_NDK_HOME=%s/ndk/%s\n' "$ANDROID_HOME" "$ANDROID_NDK_VERSION" >> "$GITHUB_ENV"
           printf 'ANDROID_NDK_ROOT=%s/ndk/%s\n' "$ANDROID_HOME" "$ANDROID_NDK_VERSION" >> "$GITHUB_ENV"
@@ -73,19 +74,19 @@ jobs:
           tools="$ANDROID_HOME/build-tools/35.0.0"
           test -s "$apk"
           "$tools/aapt" dump badging "$apk" > apk-badging.txt
-          rg -q "^package: name='io\.github\.stevenking123\.auraminis' " apk-badging.txt
-          rg -q "^sdkVersion:'26'$" apk-badging.txt
-          rg -q "^native-code: 'arm64-v8a'\s*$" apk-badging.txt
-          if rg -q '^application-debuggable' apk-badging.txt; then
-            echo 'Unexpected debuggable APK' >&2
-            exit 1
-          fi
           if "$tools/apksigner" verify "$apk"; then
             echo 'Unexpected signed APK' >&2
             exit 1
           fi
-          python3 - "$apk" <<'PY'
-          import sys, tarfile, zipfile
+          python3 - "$apk" apk-badging.txt <<'PY'
+          import pathlib, sys, tarfile, zipfile
+          lines = pathlib.Path(sys.argv[2]).read_text().splitlines()
+          if not any(line.startswith("package: name='io.github.stevenking123.auraminis' ") for line in lines):
+              sys.exit('Unexpected package name')
+          if "sdkVersion:'26'" not in lines or not any(line.rstrip() == "native-code: 'arm64-v8a'" for line in lines):
+              sys.exit('Unexpected minimum SDK or ABI')
+          if any(line.startswith('application-debuggable') for line in lines):
+              sys.exit('Unexpected debuggable APK')
           with zipfile.ZipFile(sys.argv[1]) as apk:
               if apk.testzip() is not None:
                   sys.exit('APK ZIP integrity check failed')
