@@ -294,6 +294,7 @@ internal fun AssistantHeader() {
     // divergence impossible rather than merely unlikely.
     val soulMeta by com.openminis.app.agent.SoulStore.cachedMetadata.collectAsState()
     val displayName = soulMeta.name.ifBlank { com.openminis.app.agent.SoulMetadata.DEFAULT.name }
+    val label = chatWallpaperLabelStyle(isThinking = false)
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
@@ -320,7 +321,8 @@ internal fun AssistantHeader() {
             text = displayName,
             fontSize = 16.sp,
             fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurface,
+            color = label.color,
+            style = label.textStyle,
         )
     }
 }

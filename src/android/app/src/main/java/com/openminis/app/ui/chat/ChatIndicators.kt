@@ -210,6 +210,7 @@ internal fun TypingIndicator(
     // recompose the indicator immediately when it changes.
     val soulMeta by com.openminis.app.agent.SoulStore.cachedMetadata.collectAsState()
     val soulName = soulMeta.name.trim().ifEmpty { "Minis" }
+    val label = chatWallpaperLabelStyle(isThinking = true)
 
     Row(
         modifier = Modifier.padding(top = 2.dp, bottom = 8.dp),
@@ -223,7 +224,8 @@ internal fun TypingIndicator(
         Text(
             text = stringResource(R.string.chat_typing_indicator, soulName),
             fontSize = 15.sp,
-            color = ChatColors.tertiaryText,
+            color = label.color,
+            style = label.textStyle,
         )
         // Animated bouncing dots
         val dots = listOf(".", ".", ".")
@@ -232,7 +234,8 @@ internal fun TypingIndicator(
                 text = dot,
                 fontSize = 15.sp,
                 fontWeight = FontWeight.Bold,
-                color = ChatColors.tertiaryText,
+                color = label.color,
+                style = label.textStyle,
                 modifier = Modifier.graphicsLayer {
                     val p = decorativePingPong(decorativePhase(tick.value, 800, index * 150))
                     translationY = -6.dp.toPx() * p
