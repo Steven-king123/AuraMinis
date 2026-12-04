@@ -19,6 +19,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import android.app.AlertDialog
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -26,8 +27,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import com.openminis.app.offload.OffloadPermissionManager
+import com.openminis.app.release.AuraMinisReleaseNotice
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 import androidx.navigation.NavHostController
@@ -608,6 +613,16 @@ class MainActivity : ComponentActivity() {
                     navController = navController,
                     initialDeepLink = launchDeepLink,
                 )
+
+                // Start only after normal UI composition and a short foreground grace period.
+                if (AuraMinisReleaseNotice.isAuraMinis(this@MainActivity)) {
+                    LaunchedEffect(Unit) {
+                        this@MainActivity.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                            delay(3_000)
+                            AuraMinisReleaseNotice.check(applicationContext)
+                        }
+                    }
+                }
 
                 // T-config: root-level minis-config confirm dialog.
                 // Bound to ConfigConfirmationGate.pending — the gate

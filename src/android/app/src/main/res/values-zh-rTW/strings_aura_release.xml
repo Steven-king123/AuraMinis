@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="aura_release_header">AuraMinis 更新</string>
+    <string name="aura_release_auto">自動檢查更新</string>
+    <string name="aura_release_check">檢查更新</string>
+    <string name="aura_release_checking">正在檢查…</string>
+    <string name="aura_release_current">已是最新穩定版。</string>
+    <string name="aura_release_none">找不到支援的穩定版。</string>
+    <string name="aura_release_failed">無法檢查更新。請稍後再試，或開啟 GitHub 發布頁。</string>
+    <string name="aura_release_too_soon">剛剛檢查過，請稍等一分鐘再試。</string>
+    <string name="aura_release_github">GitHub 發布頁</string>
+    <string name="aura_release_available">有新版本：%1$s</string>
+    <string name="aura_release_mirror">123 雲端硬碟鏡像</string>
+    <string name="aura_release_footer">檢查只會取得版本資訊。連結會在應用程式外開啟，請手動下載和安裝。</string>
+</resources>

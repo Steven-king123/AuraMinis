@@ -4,7 +4,11 @@
 
 下载入口：[GitHub Releases](https://github.com/Steven-king123/AuraMinis/releases)。首个独立正式版本为 **1.0.0 / versionCode 44**，包名 `io.github.stevenking123.auraminis`，要求 Android 8.0+、ARM64。
 
-它是基于 OpenMinis 的非官方 Fork，**不覆盖官方版或旧 Minis Dev，也不自动继承其数据**。以后同一包名的升级需保持相同签名，更新前建议备份。当前关闭应用内自动检查、手动检查和 APK 自安装，请从本仓库 Release 手动获取安装包。
+它是基于 OpenMinis 的非官方 Fork，**不覆盖官方版或旧 Minis Dev，也不自动继承其数据**。以后同一包名的升级需保持相同签名，更新前建议备份。
+
+包含更新提示功能的版本会在主界面进入前台后延迟检查，且只读取本 Fork 的 GitHub 稳定发行版元数据。仅发现较新版本时在「关于」提示；可关闭自动检查，也可手动检查。不自动下载或安装 APK；从「关于」的 GitHub Releases 入口在外部打开页面并手动下载。
+
+发布时请使用 `vMAJOR.MINOR.PATCH` 标签（例如 `v1.0.0`），并使其与 APK 的 `versionName` 一致，随每次升级递增 `versionCode`。如有已获准的 123 云盘公开分享，可在该版本的 GitHub 发布说明独占一行添加 `<!-- auraminis-123-share: HTTPS_SHARE_URL -->`，将占位符换成实际分享地址。仅接受 HTTPS 的 `123pan.com` / `www.123pan.com`、默认端口或 443、`/s/分享标识` 单段公开路径，不允许账号信息、查询参数和片段。未配置或校验不通过则不显示镜像；GitHub 入口始终保留。
 
 先保留旧版。需要迁移时，在旧应用导出应用内备份，再由 AuraMinis 显式导入；不要直接复制旧包的加密偏好。跨包恢复尚未完成实机验收，不能保证所有配置和凭据完整迁移，也不应以卸载旧版为迁移前提。
 

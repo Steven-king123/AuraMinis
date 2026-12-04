@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="aura_release_header">AuraMinis updates</string>
+    <string name="aura_release_auto">Check automatically</string>
+    <string name="aura_release_check">Check for updates</string>
+    <string name="aura_release_checking">Checking…</string>
+    <string name="aura_release_current">You’re on the latest stable version.</string>
+    <string name="aura_release_none">No supported stable release found.</string>
+    <string name="aura_release_failed">Couldn’t check for updates. Try again later or open GitHub Releases.</string>
+    <string name="aura_release_too_soon">Checked recently. Please wait a minute before trying again.</string>
+    <string name="aura_release_github">GitHub Releases</string>
+    <string name="aura_release_available">New version available: %1$s</string>
+    <string name="aura_release_mirror">123 Cloud mirror</string>
+    <string name="aura_release_footer">Checks read release information only. Links open externally; downloads and installation are manual.</string>
+</resources>
