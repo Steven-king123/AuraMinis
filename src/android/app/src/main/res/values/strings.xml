@@ -1185,6 +1185,9 @@
     <string name="add_provider_credential">Credential</string>
     <string name="add_provider_your_key_is_stored_securely_in_encrypted">Your key is stored securely in encrypted storage and never leaves the device.</string>
     <string name="add_provider_endpoint">Endpoint</string>
+    <string name="add_provider_tts_voice_id">Voice ID</string>
+    <string name="add_provider_tts_voice_id_hint">Enter the voice ID from your provider, not an engine name.</string>
+    <string name="add_provider_tts_credential_hint">Your key is stored in encrypted storage and sent directly to the provider when synthesizing speech.</string>
     <string name="add_provider_endpoint_anthropic_hint">Use the official Anthropic endpoint as-is. For third-party Anthropic-compatible services (e.g. Mimo), the base URL may need a path suffix such as \"/anthropic\" — check your provider\'s docs. The URL is used verbatim with \"/v1/messages\" appended.</string>
     <string name="add_provider_custom_api_base_optional">Custom API Base (Optional)</string>
     <string name="add_provider_authentication">Authentication</string>

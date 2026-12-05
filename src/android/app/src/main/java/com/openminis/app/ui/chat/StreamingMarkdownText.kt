@@ -57,6 +57,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -99,6 +100,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.LocalDensity
 import coil.compose.AsyncImagePainter
 import coil.compose.SubcomposeAsyncImage
 import coil.compose.SubcomposeAsyncImageContent
@@ -2941,149 +2943,77 @@ private fun RenderBlock(block: MdBlock) {
 // ─── Math (KaTeX) ───────────────────────────────────────────────────────────
 
 /**
- * T208-4 part 4: Per-latex InlineTextContent registry.
- *
- * Compose's Placeholder API requires a fixed size at construction — there
- * is no way to resize a placeholder after the inline text has been laid
- * out. The previous design used a single shared placeholder sized to
- * `fontSize * 6 × fontSize * 1.4` (≈ 96 × 22.5 dp at 16 sp); KaTeX
- * routinely produces ~26 dp tall bitmaps (subscript descenders), and any
- * formula wider than 96 dp simply did not fit. ContentScale.Fit then
- * shrank every formula to ~85 % to make it fit the slot, producing the
- * "everything looks shrunken" output the user reported in T208-4.
- *
- * The fix: each unique latex string registers its OWN InlineTextContent
- * with its own placeholder, sized via `estimateInlineMathSize` based on
- * the latex's character count and structural triggers. Compose draws the
- * KaTeX bitmap at its natural dp size centered inside that slot — no
- * shrink, no clip. Extra padding inside an over-estimated slot is
- * harmless; under-estimating would re-introduce the shrink, so the
- * estimator is intentionally generous.
- *
- * The list of latex strings comes from `collectInlineMathLatex`, which
- * runs the same delimiter scanner as `parseInline` over the raw text.
+ * Start with a source-text fallback, then rebuild each Compose placeholder from
+ * KaTeX's measured size. The annotated text and its selection offsets stay the same.
  */
 @Composable
 private fun rememberKatexInlineContent(
     fontSize: TextUnit,
     latexList: List<String>,
+    inTable: Boolean = false,
 ): Map<String, androidx.compose.foundation.text.InlineTextContent> {
     if (latexList.isEmpty()) return emptyMap()
-    return remember(fontSize, latexList) {
-        val map = HashMap<String, androidx.compose.foundation.text.InlineTextContent>(latexList.size)
-        for (latex in latexList.toSet()) {
-            val (w, h) = estimateInlineMathSize(latex, fontSize)
-            map[katexInlineTagFor(latex)] = androidx.compose.foundation.text.InlineTextContent(
-                placeholder = androidx.compose.ui.text.Placeholder(
-                    width = w,
-                    height = h,
-                    // [T-android-math-baseline] TextCenter, was AboveBaseline.
-                    // The slot is over-estimated AND the KaTeX bitmap carries
-                    // its own top/bottom whitespace, so an above-baseline slot
-                    // put the formula's optical center well ABOVE the line's
-                    // ("N(100) 渲染偏上"). Centering the slot on the line and
-                    // the bitmap in the slot (CenterStart below) aligns the
-                    // two optical centers instead — robust against both the
-                    // generous estimate and the bitmap padding.
-                    placeholderVerticalAlign = androidx.compose.ui.text.PlaceholderVerticalAlign.TextCenter,
-                ),
-            ) { _ ->
-                // Compose passes the alternative-text to the children lambda;
-                // we already keyed the slot per-latex so we use the closure's
-                // `latex` directly to avoid any tag/text mismatch.
-                RenderInlineMath(latex = latex, fontSize = fontSize)
+    val context = LocalContext.current
+    val density = LocalDensity.current
+    val isDark = ChatColors.isDark
+    val fontSizeCssPx = with(density) { fontSize.toDp().value.toInt().coerceAtLeast(12) }
+    val unique = remember(latexList) { latexList.distinct() }
+    val slots = HashMap<String, androidx.compose.foundation.text.InlineTextContent>(unique.size)
+    for (latex in unique) {
+        // Keep in-flight renders for unchanged formulas as the paragraph streams.
+        key(latex, isDark, fontSizeCssPx) {
+            val cached = remember { KatexWebViewPool.cachedResult(latex, false, isDark, fontSizeCssPx) }
+            val result by produceState(cached) {
+                if (cached == null) {
+                    value = KatexWebViewPool.render(context, latex, false, isDark, fontSizeCssPx)
+                }
+            }
+            val rendered = result
+            slots[katexInlineTagFor(latex)] = remember(fontSize, density, rendered, inTable) {
+                val (estimatedWidth, estimatedHeight) = estimateInlineMathSize(latex, fontSize)
+                val (width, height) = if (rendered == null) {
+                    estimatedWidth to estimatedHeight
+                } else with(density) {
+                    val naturalWidth = rendered.size.width.dp
+                    val naturalHeight = rendered.size.height.dp
+                    // The table planner reserves the estimated width. Don't let an
+                    // underestimated formula overflow into the neighboring cell.
+                    val widthCap = (if (inTable) estimatedWidth else fontSize * 22f).toDp()
+                    val heightCap = (fontSize * 22f).toDp()
+                    val scale = minOf(1f, widthCap / naturalWidth, heightCap / naturalHeight)
+                    (naturalWidth * scale).toSp() to (naturalHeight * scale).toSp()
+                }
+                androidx.compose.foundation.text.InlineTextContent(
+                    placeholder = androidx.compose.ui.text.Placeholder(
+                        width = width,
+                        height = height,
+                        placeholderVerticalAlign = androidx.compose.ui.text.PlaceholderVerticalAlign.TextCenter,
+                    ),
+                ) {
+                    RenderInlineMath(latex, fontSize, rendered)
+                }
             }
         }
-        map
     }
+    return slots
 }
 
 @Composable
-private fun RenderInlineMath(latex: String, fontSize: TextUnit) {
-    val context = LocalContext.current
-    val isDark = ChatColors.isDark
-    // T208-5: pass the sp value as CSS px so the rendered glyph height
-    // matches the surrounding body text. KaTeX's HTML sets
-    // `el.style.fontSize = fontSize + 'px'` and the WebView viewport runs
-    // at initial-scale=1.0, so 1 CSS px = 1 dp. Passing 16 here makes the
-    // formula glyphs 16 dp tall — same as the 16-sp Compose body text.
-    // Earlier code passed sp.toPx() (= sp × density = 42 on a density-2.625
-    // device), which produced a bitmap ~2.6× too large; combined with the
-    // CSS-vs-physical-px snapshot bug it accidentally landed near correct
-    // size, but with the snapshot bug fixed the inflation showed through.
-    //
-    // [T-android-math-fontscale] ×fontScale: 16 sp of TEXT draws at
-    // 16 × fontScale dp when the SYSTEM font size setting isn't 100%, and
-    // the inline Placeholder (TextUnit sp) scales with it — but the CSS-px
-    // bitmap did NOT. On a small-font device (fontScale < 1) the bitmap
-    // came out LARGER than the shrunken slot, and Compose clips inline
-    // content to the placeholder bounds — the field report's "N(10(" (a
-    // clipped N(100)) and formulas visibly oversized next to their own
-    // paragraph text. fontScale > 1 gave the inverse: formulas too small.
-    val fontScale = androidx.compose.ui.platform.LocalDensity.current.fontScale
-    val fontSizeCssPx = (fontSize.value * fontScale).toInt().coerceAtLeast(12)
-    val palette = currentMdColors()
-    val result by androidx.compose.runtime.produceState<KatexRenderResult?>(
-        initialValue = null,
-        key1 = latex,
-        key2 = isDark,
-        key3 = fontSizeCssPx,
-    ) {
-        value = KatexWebViewPool.render(
-            context = context,
-            latex = latex,
-            displayMode = false,
-            isDark = isDark,
-            fontSizePx = fontSizeCssPx,
-        )
-    }
-    val rendered = result
+private fun RenderInlineMath(latex: String, fontSize: TextUnit, rendered: KatexRenderResult?) {
     if (rendered != null) {
-        // T208-4 part 4: the slot was sized by `estimateInlineMathSize`
-        // generously enough for this latex, so draw the bitmap at its
-        // natural dp size (no scaling, no shrinking). ContentScale.Fit
-        // is the defensive fallback if the estimator ever under-shoots.
-        val density = androidx.compose.ui.platform.LocalDensity.current.density
-        val naturalWidthDp = (rendered.bitmap.width / density).dp
-        val naturalHeightDp = (rendered.bitmap.height / density).dp
-        // [T-android-math-fontscale] Defensive de-clip: the slot was sized by
-        // estimateInlineMathSize, but any residual estimator drift (or a
-        // future slot/bitmap unit mismatch) used to CLIP the formula — inline
-        // content never exceeds its placeholder bounds. Measure the slot and
-        // scale the bitmap DOWN to fit when needed: a slightly shrunken
-        // formula is readable, a clipped one ("N(10(") is not.
-        //
-        // [T-android-math-baseline] BOTTOM-align the bitmap. The placeholder
-        // uses AboveBaseline (slot bottom sits ON the text baseline), but its
-        // height is deliberately over-estimated — with the default TopStart
-        // alignment the formula rode at the TOP of the too-tall slot,
-        // floating visibly above its own line ("N(100) 渲染偏上"). Anchoring
-        // to the slot's bottom puts the formula on the baseline regardless of
-        // how generous the height estimate is.
-        androidx.compose.foundation.layout.BoxWithConstraints(
+        Image(
+            bitmap = rendered.bitmap.asImageBitmap(),
+            contentDescription = "math: $latex",
             modifier = Modifier.fillMaxSize(),
-            contentAlignment = Alignment.CenterStart,
-        ) {
-            val fit = minOf(
-                1f,
-                if (naturalWidthDp > maxWidth) maxWidth / naturalWidthDp else 1f,
-                if (naturalHeightDp > maxHeight) maxHeight / naturalHeightDp else 1f,
-            )
-            androidx.compose.foundation.Image(
-                bitmap = rendered.bitmap.asImageBitmap(),
-                contentDescription = "math: $latex",
-                modifier = Modifier.size(naturalWidthDp * fit, naturalHeightDp * fit),
-                contentScale = androidx.compose.ui.layout.ContentScale.Fit,
-            )
-        }
+            contentScale = ContentScale.Fit,
+            alignment = Alignment.CenterStart,
+        )
     } else {
-        // Fallback while loading or on error: show the raw latex so the
-        // user is never staring at an empty rectangle.
         Text(
             text = latex,
             fontSize = fontSize * 0.9f,
             fontFamily = FontFamily.Monospace,
-            color = palette.text,
+            color = currentMdColors().text,
         )
     }
 }
@@ -3171,9 +3101,8 @@ private fun RenderMathDisplay(latex: String) {
             .padding(vertical = 6.dp, horizontal = 4.dp),
         contentAlignment = Alignment.Center,
     ) {
-        val density = androidx.compose.ui.platform.LocalDensity.current.density
         val lineMaxWidth = maxWidth
-        val maxWidthPx = (lineMaxWidth.value * density).toInt()
+        val maxWidthCssPx = lineMaxWidth.value
         // [T-android-math-overflow-wrap] Rows that fit the line (iOS
         // SwiftMathRenderer.renderFitting, 7238a39d4). A formula wider than
         // the line used to be scaled down to fit as one row, which for a long
@@ -3184,7 +3113,7 @@ private fun RenderMathDisplay(latex: String) {
         // same single render as before.
         val rows by androidx.compose.runtime.produceState<List<KatexRenderResult>?>(
             initialValue = null,
-            latex, isDark, fontSizeCssPx, maxWidthPx,
+            latex, isDark, fontSizeCssPx, maxWidthCssPx,
         ) {
             suspend fun render(tex: String) = KatexWebViewPool.render(
                 context = context,
@@ -3194,7 +3123,7 @@ private fun RenderMathDisplay(latex: String) {
                 fontSizePx = fontSizeCssPx,
             )
             val full = render(latex)
-            if (full == null || full.bitmap.width <= maxWidthPx || maxWidthPx <= 0) {
+            if (full == null || full.size.width <= maxWidthCssPx || maxWidthCssPx <= 0) {
                 value = full?.let { listOf(it) } ?: emptyList()
                 return@produceState
             }
@@ -3204,7 +3133,7 @@ private fun RenderMathDisplay(latex: String) {
                 return@produceState
             }
             val rowTex = MathLineBreaker.packRows(pieces) { candidate ->
-                (render(candidate)?.bitmap?.width ?: Int.MAX_VALUE) <= maxWidthPx
+                (render(candidate)?.size?.width ?: Int.MAX_VALUE) <= maxWidthCssPx
             }
             val rendered = rowTex.map { render(it) }
             // Any row failing to render: show the whole formula (scaled) rather
@@ -3221,8 +3150,8 @@ private fun RenderMathDisplay(latex: String) {
                 ),
             ) {
                 for ((rowIdx, row) in rendered.withIndex()) {
-                    val naturalWidthDp = (row.bitmap.width / density).dp
-                    val naturalHeightDp = (row.bitmap.height / density).dp
+                    val naturalWidthDp = row.size.width.dp
+                    val naturalHeightDp = row.size.height.dp
                     val scale = if (naturalWidthDp > lineMaxWidth) lineMaxWidth / naturalWidthDp else 1f
                     androidx.compose.foundation.Image(
                         bitmap = row.bitmap.asImageBitmap(),
@@ -3885,7 +3814,9 @@ private fun RenderTable(block: MdBlock.Table) {
                                 fontSize = cellFontSize,
                                 fontWeight = if (isHeader) FontWeight.SemiBold else null,
                                 color = colors.text,
-                                inlineContent = rememberKatexInlineContent(cellFontSize, MarkdownParseCaches.mathLatex(cellText)),
+                                inlineContent = rememberKatexInlineContent(
+                                    cellFontSize, MarkdownParseCaches.mathLatex(cellText), inTable = true,
+                                ),
                                 // Long-press selects the whole cell rather than a
                                 // sentence-fragment of it: a cell holding "1,200"
                                 // or "v1.2, beta" would otherwise stop at the

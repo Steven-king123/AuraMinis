@@ -62,6 +62,27 @@ data class VoiceProviderTemplate(
 
         val all: List<VoiceProviderTemplate> = listOf(
             VoiceProviderTemplate(
+                id = "breeze",
+                name = "Breeze",
+                providerType = ProviderType.openAI,
+                baseURL = NativeTtsEndpoint.BREEZE.baseURL,
+                appendV1 = false,
+                capability = Capability.TTS,
+                // The user supplies a real voice_id; /v1/models lists engines, not voices.
+                baseURLMarkers = emptyList(),
+                mockModels = emptyList(),
+            ),
+            VoiceProviderTemplate(
+                id = "sensetime",
+                name = "SenseTime TokenPlan",
+                providerType = ProviderType.openAI,
+                baseURL = NativeTtsEndpoint.SENSE_TIME.baseURL,
+                appendV1 = false,
+                capability = Capability.TTS,
+                baseURLMarkers = emptyList(),
+                mockModels = emptyList(),
+            ),
+            VoiceProviderTemplate(
                 id = "elevenlabs",
                 name = "ElevenLabs",
                 providerType = ProviderType.openAI,

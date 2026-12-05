@@ -226,7 +226,7 @@ class ReadAloudAudioFocusTest {
         assertTrue("system engine acquires before speaking", system.contains("focus.acquire(this, onFocusLost)"))
         val provider = src.substring(src.indexOf("private suspend fun playBytes")).substringBefore("mp.start()")
         assertTrue("provider acquires before start", provider.contains("focus.acquire(this@ReadAloudPlayer, onFocusLost)"))
-        val worker = src.substring(src.indexOf("for (text in queue)")).substringBefore("pending.decrementAndGet()")
+        val worker = src.substring(src.indexOf("for (utterance in queue)")).substringBefore("pending.decrementAndGet()")
         assertTrue("every utterance releases in finally",
             worker.contains("finally") && worker.contains("focus.releaseSoon("))
         assertTrue("a queued next sentence gets the synthesis wait, an empty queue the grace",

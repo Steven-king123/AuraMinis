@@ -53,15 +53,41 @@
     min-width: 100%;
     padding-right: 3.5em;
   }
+  /* Used only by the chat snapshot pool. Measure the formula, not the
+     current WebView line box. Compose owns display-block spacing. */
+  #math.snapshot {
+    display: block;
+    width: max-content;
+    padding: 2px 1px;
+    transform-origin: top left;
+  }
+  #math.snapshot .katex-display { margin: 0; }
+  #math.snapshot.has-tag .katex-display > .katex > .katex-html {
+    padding-right: var(--tag-gutter, 3.5em);
+  }
 </style>
 </head>
 <body>
 <span id="math"></span>
 <script>
-function renderMath(latex, displayMode, fontSize, isDark) {
+var renderVersion = 0;
+
+// The fifth argument is supplied only by the chat bitmap pool. The standalone
+// KaTeX view still uses the original four-argument / onRendered contract.
+function renderMath(latex, displayMode, fontSize, isDark, snapshot) {
+  var version = ++renderVersion;
+  var el = document.getElementById('math');
+  function reportError(e) {
+    if (version !== renderVersion) return;
+    var message = e.message || 'render error';
+    if (snapshot) AndroidBridge.onSnapshotRendered(snapshot.id, 0, 0, 0, 0, message);
+    else AndroidBridge.onRendered(0, 0, message);
+  }
   try {
     document.body.className = isDark ? 'dark' : 'light';
-    var el = document.getElementById('math');
+    el.classList.toggle('snapshot', !!snapshot);
+    el.style.transform = '';
+    el.style.removeProperty('--tag-gutter');
     el.style.fontSize = fontSize + 'px';
     katex.render(latex, el, {
       // T208 Layer C: throwOnError=true so render failures land in the
@@ -84,24 +110,42 @@ function renderMath(latex, displayMode, fontSize, isDark) {
     // and getBoundingClientRect() has to report the post-fix geometry or the
     // snapshot bitmap would be cropped to the old, narrower box and clip the
     // number straight back off.
-    el.classList.toggle('has-tag', !!el.querySelector('.katex-html > .tag'));
+    var tag = el.querySelector('.katex-html > .tag');
+    el.classList.toggle('has-tag', !!tag);
     document.fonts.ready.then(function() {
-      // T208-6: Wait for one paint cycle after the DOM update so the
-      // WebView's display list reflects the new formula before Android
-      // calls wv.draw(canvas). Without rAF, the bridge fired immediately
-      // after layout, but the next render's snapshot then captured the
-      // PREVIOUS frame's pixels — every cell ended up showing the
-      // formula from the cell above it. requestAnimationFrame schedules
-      // a callback after the next paint commit.
+      if (version !== renderVersion) return;
+      if (snapshot && tag) {
+        // The tag is absolutely positioned and does not contribute to intrinsic
+        // width. Reserve its measured width plus a gap, even for long tags.
+        el.style.setProperty('--tag-gutter', (tag.getBoundingClientRect().width + fontSize * 0.6) + 'px');
+      }
+      var natural = el.getBoundingClientRect();
+      if (snapshot) {
+        // Fit the already-laid-out formula into the drawable viewport before
+        // WebView clips it. A Canvas scale alone cannot recover clipped paint.
+        var viewport = document.documentElement;
+        var scale = Math.min(1, viewport.clientWidth / Math.ceil(natural.width),
+                                viewport.clientHeight / Math.ceil(natural.height));
+        if (scale < 1) el.style.transform = 'scale(' + scale + ')';
+      }
+      // Let the new formula (and its transform) paint before the pool draws.
       requestAnimationFrame(function() {
         requestAnimationFrame(function() {
-          var rect = el.getBoundingClientRect();
-          AndroidBridge.onRendered(Math.ceil(rect.width), Math.ceil(rect.height), '');
+          if (version !== renderVersion) return;
+          var capture = el.getBoundingClientRect();
+          var w = Math.ceil(natural.width);
+          var h = Math.ceil(natural.height);
+          if (snapshot) {
+            AndroidBridge.onSnapshotRendered(snapshot.id, w, h,
+              Math.ceil(capture.width), Math.ceil(capture.height), '');
+          } else {
+            AndroidBridge.onRendered(Math.ceil(capture.width), Math.ceil(capture.height), '');
+          }
         });
       });
-    });
+    }).catch(reportError);
   } catch (e) {
-    AndroidBridge.onRendered(0, 0, e.message || 'render error');
+    reportError(e);
   }
 }
 </script>

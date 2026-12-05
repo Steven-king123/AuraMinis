@@ -21,6 +21,7 @@ import com.openminis.app.data.model.LLMModel
 import com.openminis.app.data.model.ModelEntry
 import com.openminis.app.data.model.ModelOverrides
 import com.openminis.app.data.model.ModelGroup
+import com.openminis.app.data.model.NativeTtsEndpoint
 import com.openminis.app.data.model.ProviderConfig
 import com.openminis.app.data.model.ProviderCredential
 import com.openminis.app.data.model.ProviderInstance
@@ -2543,7 +2544,20 @@ class ProviderRepository(private val context: Context) {
         // [FIX-261025-18] Off the caller's thread: the Refresh row launches this
         // on the main scope, and the key-store reads and the models.dev lookup
         // below are blocking.
-        val before = entriesFor(instance.id).map { it.baseModel.id }.toSet()
+        val existingEntries = entriesFor(instance.id)
+        val before = existingEntries.map { it.baseModel.id }.toSet()
+        if (instance.providerType == ProviderType.openAI || instance.providerType == ProviderType.openAIResponses) {
+            val base = instance.customBaseURL
+            val configuredTokenPlanVoiceOnly = NativeTtsEndpoint.SENSE_TIME.matches(base) &&
+                existingEntries.isNotEmpty() && existingEntries.all {
+                    it.isCustom && it.baseModel.provider == "sensetime" && it.model.isVoiceOutputCandidate
+                }
+            if (NativeTtsEndpoint.BREEZE.matches(base) || configuredTokenPlanVoiceOnly) {
+                // Discovery would list engines rather than user-configured voices.
+                // Keep generic model discovery for existing TokenPlan chat instances.
+                return@withContext ModelRefreshOutcome(ModelRefreshSource.KEPT, before.size, 0, 0, null)
+            }
+        }
         var vendorError: String? = null
         val source = refreshModelsInner(instance, forceRefresh) { message ->
             if (vendorError == null) vendorError = message

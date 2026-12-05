@@ -3,18 +3,28 @@ package com.openminis.app.speech
 import android.content.Context
 import android.media.AudioManager
 import android.media.MediaPlayer
+import android.speech.tts.TextToSpeech
 import android.widget.Toast
 import com.openminis.app.MinisApp
 import com.openminis.app.R
+import com.openminis.app.data.model.ModelEntry
 import com.openminis.app.logging.AppLogger
+import com.openminis.app.provider.voice.NativeTtsVoiceProvider
 import com.openminis.app.provider.voice.VoiceOutputRequest
+import com.openminis.app.provider.voice.VoiceProvider
 import com.openminis.app.provider.voice.VoiceProviderFactory
+import com.openminis.app.provider.voice.splitNativeTtsText
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -65,8 +75,14 @@ class ReadAloudPlayer(context: Context) {
     private val system = TextToSpeechManager().also { it.init(appContext) }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val queue = Channel<String>(Channel.UNLIMITED)
+    private data class QueuedUtterance(val text: String, val generation: Long)
+
+    private val queue = Channel<QueuedUtterance>(Channel.UNLIMITED)
     private var worker: Job? = null
+    private var activeUtterance: Job? = null
+    // A stop can race a channel handoff or an old utterance unwinding. Neither
+    // may speak or decrement the counter for the next run.
+    private var generation = 0L
 
     /** Currently playing provider audio, if any — held so [stop] can cancel it. */
     private var player: MediaPlayer? = null
@@ -83,14 +99,6 @@ class ReadAloudPlayer(context: Context) {
         appContext.getSystemService(AudioManager::class.java).generateAudioSessionId()
     }.getOrDefault(0).coerceAtLeast(0)
     private val systemBoost = ReadAloudBoost(systemSessionId)
-
-    /**
-     * Completes the in-flight [playBytes] suspension when [stop] tears the
-     * MediaPlayer down. Releasing the player means its completion/error
-     * callbacks will never fire, so without this the worker coroutine would
-     * wait forever and the queue would wedge.
-     */
-    private var playbackFinisher: (() -> Unit)? = null
 
     /**
      * [T-android-tts-broken-listener] Latched once the system engine misses a
@@ -165,28 +173,38 @@ class ReadAloudPlayer(context: Context) {
         VoiceOutputState.init(appContext)
         VoiceOutputState.registerPlayer(this)
         worker = scope.launch {
-            for (text in queue) {
-                try {
-                    runCatching { speakOne(text) }
-                        .onFailure { AppLogger.error(TAG, "utterance failed: $it") }
-                } finally {
-                    // [T-readaloud-focus] Every utterance ends here — done,
-                    // failed, or cancelled — so focus can never outlive it by
-                    // more than the window. The next sentence starting inside
-                    // it keeps focus held without a re-request. `pending` still
-                    // counts this utterance, so > 1 means another is queued and
-                    // only waiting on synthesis: hold longer for it.
-                    val moreQueued = pending.get() > 1
-                    focus.releaseSoon(
-                        this@ReadAloudPlayer,
-                        if (moreQueued) ReadAloudAudioFocus.SYNTH_WAIT_MS else ReadAloudAudioFocus.GRACE_MS,
-                    )
+            for (utterance in queue) {
+                if (utterance.generation != generation) continue
+                // Cancel one utterance without cancelling the queue consumer.
+                // Register it before starting, including on Main.immediate.
+                val job = launch(start = CoroutineStart.LAZY) {
+                    try {
+                        speakOne(utterance.text)
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (error: Exception) {
+                        AppLogger.error(TAG, "utterance failed: $error")
+                    }
                 }
-                // Queue drained → speech is over. Counter rather than
-                // Channel.isEmpty, which is experimental API.
-                if (pending.decrementAndGet() <= 0) {
-                    _isSpeaking.value = false
-                    if (ownsCapsule()) VoiceOutputState.isSpeaking.value = false
+                activeUtterance = job
+                try {
+                    job.join()
+                } finally {
+                    activeUtterance = null
+                    if (utterance.generation == generation) {
+                        // Give the next queued utterance time to synthesize
+                        // without requesting focus again, but release promptly
+                        // when the queue has drained.
+                        val moreQueued = pending.get() > 1
+                        focus.releaseSoon(
+                            this@ReadAloudPlayer,
+                            if (moreQueued) ReadAloudAudioFocus.SYNTH_WAIT_MS else ReadAloudAudioFocus.GRACE_MS,
+                        )
+                        if (pending.decrementAndGet() <= 0) {
+                            _isSpeaking.value = false
+                            if (ownsCapsule()) VoiceOutputState.isSpeaking.value = false
+                        }
+                    }
                 }
             }
         }
@@ -294,10 +312,11 @@ class ReadAloudPlayer(context: Context) {
         // fenced code block) sanitizes to empty and must not occupy the queue.
         val clean = VoiceTextSanitizer.sanitize(raw, linkPhrases)
         if (clean.isBlank()) return
+        val utterance = QueuedUtterance(clean, generation)
         pending.incrementAndGet()
         _isSpeaking.value = true
         if (ownsCapsule()) VoiceOutputState.isSpeaking.value = true
-        queue.trySend(clean)
+        queue.trySend(utterance)
     }
 
     /**
@@ -314,11 +333,12 @@ class ReadAloudPlayer(context: Context) {
     fun suspendForCapture() {
         if (capturePaused) return
         capturePaused = true
+        generation++
         // Drain into the holding list rather than onto the floor.
         val held = mutableListOf<String>()
         while (true) {
             val r = queue.tryReceive()
-            if (r.isSuccess) held.add(r.getOrThrow()) else break
+            if (r.isSuccess) held.add(r.getOrThrow().text) else break
         }
         // The un-terminated tail counts as pending speech too.
         val tail = sentenceBuffer.toString().trim()
@@ -326,7 +346,7 @@ class ReadAloudPlayer(context: Context) {
         if (tail.isNotEmpty()) held.add(tail)
         heldForCapture.addAll(held)
 
-        playbackFinisher?.invoke()
+        activeUtterance?.cancel()
         releasePlayer()
         system.stop()
         focus.releaseNow(this)
@@ -357,13 +377,11 @@ class ReadAloudPlayer(context: Context) {
     fun stop() {
         // A real stop supersedes a capture pause: nothing held is still wanted.
         capturePaused = false
+        generation++
         heldForCapture.clear()
         sentenceBuffer.setLength(0)
         while (queue.tryReceive().isSuccess) { /* drain */ }
-        // Unblock the worker BEFORE releasing, so the in-flight utterance's
-        // suspension completes instead of waiting on callbacks that a released
-        // MediaPlayer will never deliver.
-        playbackFinisher?.invoke()
+        activeUtterance?.cancel()
         releasePlayer()
         system.stop()
         // [T-readaloud-focus] Stop / mute / disable / dispose: no grace.
@@ -393,39 +411,78 @@ class ReadAloudPlayer(context: Context) {
     // -- internals --
 
     private suspend fun speakOne(text: String) {
-        val entry = runCatching {
-            (appContext as? MinisApp)?.providerRepository?.resolveVoiceOutputEntry()
-        }.getOrNull()
-
-        if (entry != null) {
+        val repo = (appContext as? MinisApp)
+            ?.takeIf { it.subsystemsReady() }
+            ?.providerRepository
+        val entry = try {
+            repo?.resolveVoiceOutputEntry()
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            AppLogger.error(TAG, "could not resolve read-aloud provider: $error")
+            null
+        }
+        val voice = if (repo != null && entry != null) {
             val (instance, modelEntry) = entry
-            // [T-android-tts-capsule] Surface the ACTUALLY-synthesizing model
-            // on the capsule's chip (falls back to the system label below when
-            // this path fails over).
+            try {
+                val apiKey = repo.loadApiKey(instance.id)
+                if (apiKey == null) {
+                    AppLogger.error(TAG, "provider TTS skipped: no API key for ${instance.id}")
+                    null
+                } else {
+                    VoiceProviderFactory.make(instance, apiKey)?.takeIf { it.supportsVoiceOutput }
+                        .also {
+                            if (it == null) AppLogger.error(TAG, "provider TTS skipped: no output adapter for ${instance.providerType}")
+                        }
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                AppLogger.error(TAG, "provider TTS setup failed (model=${modelEntry.model.id}): $error")
+                null
+            }
+        } else {
+            null
+        }
+
+        val chunks = if (voice is NativeTtsVoiceProvider) voice.chunks(text) else listOf(text)
+        val playProvider: (suspend (String) -> Boolean)? = if (entry != null && voice != null) {
+            val (instance, modelEntry) = entry
             if (ownsCapsule()) {
                 VoiceOutputState.activeModelLabel.value =
                     modelEntry.model.displayName.ifBlank { modelEntry.model.id }
             }
-            val ok = runCatching { speakViaProvider(instance, modelEntry, text) }
-                .getOrElse {
+            { chunk ->
+                try {
+                    speakViaProvider(voice, modelEntry, chunk)
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
                     AppLogger.error(
                         TAG,
                         "provider TTS failed (model=${modelEntry.model.id} " +
-                            "vendor=${instance.providerType}), falling back to system engine: $it",
+                            "vendor=${instance.providerType}), falling back to system engine: $error",
                     )
                     false
                 }
-            if (ok) return
+            }
+        } else {
+            null
         }
-        if (ownsCapsule()) VoiceOutputState.activeModelLabel.value = null // system engine
-        if (!speakViaSystem(text)) {
-            // [T-android-tts-silent-blackhole] Terminal state: the provider path
-            // did not produce audio AND the device speech engine is unusable.
-            // iOS can't reach this (AVSpeechSynthesizer always exists), which is
-            // why read-aloud "just works" there while Android could go silent
-            // with no feedback at all — the reported OPPO symptom. Tell the user
-            // once instead of swallowing it.
-            notifySpeechUnavailable(providerConfigured = entry != null)
+        playReadAloudChunks(chunks, playProvider) { chunk ->
+            if (ownsCapsule()) VoiceOutputState.activeModelLabel.value = null // system engine
+            // Vendor and platform limits are independent (SenseTime can accept
+            // more than Android). Never submit oversized text to system TTS.
+            val limit = TextToSpeech.getMaxSpeechInputLength()
+            for (part in splitNativeTtsText(chunk, limit)) {
+                currentCoroutineContext().ensureActive()
+                if (part.isBlank()) continue
+                if (!speakViaSystem(part)) {
+                    // Preserve the existing one-shot user-visible signal for
+                    // cases where even the device engine can't play the text.
+                    notifySpeechUnavailable(providerConfigured = entry != null)
+                }
+            }
         }
     }
 
@@ -450,30 +507,10 @@ class ReadAloudPlayer(context: Context) {
 
     /** @return true when provider audio was synthesized AND played. */
     private suspend fun speakViaProvider(
-        instance: com.openminis.app.data.model.ProviderInstance,
-        modelEntry: com.openminis.app.data.model.ModelEntry,
+        voice: VoiceProvider,
+        modelEntry: ModelEntry,
         text: String,
     ): Boolean {
-        // [T-android-safemode-lateinit-crash-147] `?.` guards a null
-        // Application but NOT an unassigned lateinit — the getter throws.
-        // Read-aloud can be driven from a notification action with no
-        // Activity, so gate on subsystemsReady() before touching a repository.
-        // Each bail-out logs its reason: these gates used to return false
-        // silently, which made "no sound" undiagnosable from a user device
-        // (the daily log files showed nothing at all).
-        val repo = (appContext as? MinisApp)
-            ?.takeIf { it.subsystemsReady() }
-            ?.providerRepository
-            ?: return false.also { AppLogger.error(TAG, "provider TTS skipped: repository unavailable") }
-        val apiKey = repo.loadApiKey(instance.id)
-            ?: return false.also { AppLogger.error(TAG, "provider TTS skipped: no API key for ${instance.id}") }
-        val voice = VoiceProviderFactory.make(instance, apiKey)
-            ?: return false.also { AppLogger.error(TAG, "provider TTS skipped: no voice adapter for ${instance.providerType}/${instance.customBaseURL}") }
-        if (!voice.supportsVoiceOutput) {
-            AppLogger.error(TAG, "provider TTS skipped: ${voice.javaClass.simpleName} does not support output")
-            return false
-        }
-
         // [T-android-tts-capsule] Drives the capsule's rotating-arc loading
         // indicator while the network request is in flight (iOS
         // voicePlayer.isSynthesizing).
@@ -493,87 +530,85 @@ class ReadAloudPlayer(context: Context) {
                 )
             }
         } finally {
-            VoiceOutputState.isSynthesizing.value = false
+            if (ownsCapsule()) VoiceOutputState.isSynthesizing.value = false
         }
         if (data.isEmpty()) {
             AppLogger.error(TAG, "provider TTS returned empty audio (model=${modelEntry.model.id})")
             return false
         }
-        playBytes(data)
-        return true
+        return playBytes(data)
     }
 
     /**
      * Write [data] to a cache file and play it to completion. Same approach as
      * QuickTestSheet — MediaPlayer needs a file/descriptor, not a byte array.
      */
-    private suspend fun playBytes(data: ByteArray) {
-        val file = withContext(Dispatchers.IO) {
-            File(appContext.cacheDir, "readaloud_tts.audio").apply { writeBytes(data) }
-        }
-        suspendCancellableCoroutine { cont ->
-            val mp = MediaPlayer()
-            player = mp
-            var resumed = false
-            fun finish() {
-                if (resumed) return
-                resumed = true
-                playbackFinisher = null
-                releasePlayer()
-                if (cont.isActive) cont.resume(Unit)
-            }
-            // Let stop()/shutdown() complete this suspension after releasing
-            // the player, since the callbacks below can no longer fire.
-            playbackFinisher = ::finish
-            runCatching {
-                // [T-android-tts-silent-blackhole] Explicit attributes + audio
-                // focus. iOS routes playback through AudioSessionCoordinator;
-                // Android had neither, and some OEM ROMs (ColorOS among them)
-                // will silently mute focus-less media playback. Focus denial is
-                // logged but non-fatal — muting is the exception, not the rule.
-                // [T-readaloud-focus] Focus is now the shared run-long holder,
-                // acquired just before start() below.
-                mp.setAudioAttributes(ReadAloudAudioFocus.ATTRIBUTES)
-                mp.setDataSource(file.absolutePath)
-                mp.setOnCompletionListener { finish() }
-                mp.setOnErrorListener { _, what, extra ->
-                    AppLogger.error(TAG, "MediaPlayer error what=$what extra=$extra")
-                    finish()
-                    true
+    private suspend fun playBytes(data: ByteArray): Boolean {
+        var cacheFile: File? = null
+        try {
+            val file = withContext(Dispatchers.IO) {
+                // The reply and selected-text players can coexist. Each clip
+                // owns its file, including if cancelled during the write.
+                File.createTempFile("readaloud_tts-", ".audio", appContext.cacheDir).also {
+                    cacheFile = it
+                    it.writeBytes(data)
                 }
-                mp.prepare()
-                // [T-readaloud-volume] Same read-aloud volume as the system
-                // path; the collector in init keeps it in step while playing.
-                // [T-readaloud-volume-boost] Up to 100 % on the player, the
-                // rest as a LoudnessEnhancer on its session.
-                val volume = VoiceOutputState.volume.value
-                val gain = ReadAloudBoost.linearGain(volume)
-                mp.setVolume(gain, gain)
-                playerBoost = ReadAloudBoost(mp.audioSessionId).also { it.apply(volume) }
-                logVolume("provider", volume)
-                // [T-android-tts-rom-compat] start() FIRST, speed second, each
-                // in its own guard. The previous order relied on
-                // setPlaybackParams-on-prepared implicitly starting playback —
-                // documented AOSP behaviour, but some OEM MediaPlayer builds
-                // throw IllegalStateException there, and the failure landed in
-                // the OUTER runCatching which skipped the utterance entirely.
-                // Now a ROM that rejects the speed change still plays at 1×;
-                // only the speed is lost, never the audio.
-                focus.acquire(this@ReadAloudPlayer, onFocusLost)
-                mp.start()
-                val speed = VoiceOutputState.speed.value
-                if (speed != 1.0f) {
-                    runCatching {
-                        mp.playbackParams = mp.playbackParams.setSpeed(speed)
-                    }.onFailure {
-                        AppLogger.error(TAG, "playback speed $speed rejected by this ROM's MediaPlayer, playing at 1×: $it")
+            }
+            return suspendCancellableCoroutine { cont ->
+                val mp = MediaPlayer()
+                player = mp
+                var finished = false
+                fun finish(played: Boolean) {
+                    if (finished || player !== mp) return
+                    finished = true
+                    if (cont.isActive) cont.resume(played)
+                }
+                fun setupFailed(error: Exception) {
+                    AppLogger.error(TAG, "MediaPlayer setup failed: $error")
+                    finish(false)
+                }
+                try {
+                    mp.setAudioAttributes(ReadAloudAudioFocus.ATTRIBUTES)
+                    mp.setDataSource(file.absolutePath)
+                    mp.setOnCompletionListener { finish(true) }
+                    mp.setOnErrorListener { _, what, extra ->
+                        AppLogger.error(TAG, "MediaPlayer error what=$what extra=$extra")
+                        finish(false)
+                        true
                     }
+                    mp.setOnPreparedListener {
+                        if (!cont.isActive || player !== mp || finished) return@setOnPreparedListener
+                        try {
+                            val volume = VoiceOutputState.volume.value
+                            val gain = ReadAloudBoost.linearGain(volume)
+                            mp.setVolume(gain, gain)
+                            playerBoost = ReadAloudBoost(mp.audioSessionId).also { it.apply(volume) }
+                            logVolume("provider", volume)
+                            focus.acquire(this@ReadAloudPlayer, onFocusLost)
+                            // Start before setting speed. Some OEM players reject
+                            // setPlaybackParams before start; keep their 1× audio.
+                            mp.start()
+                            val speed = VoiceOutputState.speed.value
+                            if (speed != 1.0f) {
+                                runCatching {
+                                    mp.playbackParams = mp.playbackParams.setSpeed(speed)
+                                }.onFailure {
+                                    AppLogger.error(TAG, "playback speed $speed rejected, playing at 1×: $it")
+                                }
+                            }
+                        } catch (error: Exception) {
+                            setupFailed(error)
+                        }
+                    }
+                    mp.prepareAsync()
+                } catch (error: Exception) {
+                    setupFailed(error)
                 }
-            }.onFailure {
-                AppLogger.error(TAG, "MediaPlayer setup failed: $it")
-                finish()
             }
-            cont.invokeOnCancellation { releasePlayer() }
+        } finally {
+            // Like the rest of the player, MediaPlayer teardown is main-confined.
+            releasePlayer()
+            cacheFile?.let { file -> withContext(NonCancellable + Dispatchers.IO) { file.delete() } }
         }
     }
 
@@ -590,6 +625,7 @@ class ReadAloudPlayer(context: Context) {
         // before it settles used to drop the text on the floor. Wait (bounded)
         // for a verdict first.
         if (!system.awaitReady()) return false
+        currentCoroutineContext().ensureActive()
         // [T-android-tts-capsule] Apply the capsule's speed each utterance —
         // the property setter forwards to tts.setSpeechRate, so mid-reply
         // speed changes take effect from the next sentence.
@@ -687,10 +723,7 @@ class ReadAloudPlayer(context: Context) {
     private fun releasePlayer() {
         playerBoost?.release()
         playerBoost = null
-        player?.runCatching {
-            if (isPlaying) stop()
-            release()
-        }
+        player?.runCatching { release() }
         player = null
     }
 

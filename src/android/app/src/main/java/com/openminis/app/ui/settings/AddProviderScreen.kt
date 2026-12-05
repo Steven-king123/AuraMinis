@@ -70,10 +70,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.res.stringResource
 import com.openminis.app.auth.OpenAIOAuthManager
 import com.openminis.app.auth.OpenRouterOAuthManager
+import com.openminis.app.data.model.LLMModel
+import com.openminis.app.data.model.ModelEntry
+import com.openminis.app.data.model.NativeTtsEndpoint
 import com.openminis.app.data.model.ProviderCredential
 import com.openminis.app.data.model.ProviderInstance
 import com.openminis.app.data.model.ProviderType
 import com.openminis.app.data.repository.ProviderRepository
+import com.openminis.app.provider.voice.DEFAULT_SENSE_TIME_VOICE
+import com.openminis.app.provider.voice.isValidBreezeVoiceId
+import com.openminis.app.provider.voice.isValidTtsApiKey
 import com.openminis.app.R
 import kotlinx.coroutines.launch
 import java.util.UUID
@@ -472,9 +478,15 @@ private fun ConfigureProviderScreen(
     }
     var apiKey by remember { mutableStateOf("") }
     var customBaseURL by remember { mutableStateOf(voiceTemplate?.baseURL ?: "") }
+    val nativeTts = when (voiceTemplate?.id) {
+        "breeze" -> NativeTtsEndpoint.BREEZE
+        "sensetime" -> NativeTtsEndpoint.SENSE_TIME
+        else -> null
+    }
+    val providerName = voiceTemplate?.name ?: providerType.displayName
 
     SettingsScaffold(
-        title = stringResource(R.string.add_provider_configure_provider, providerType.displayName),
+        title = stringResource(R.string.add_provider_configure_provider, providerName),
         onBack = onBack,
     ) {
         // Identity section — Label only. Each provider auto-suggests a
@@ -497,7 +509,15 @@ private fun ConfigureProviderScreen(
             }
         }
 
-        when (credentialType) {
+        if (nativeTts != null && voiceTemplate != null) {
+            NativeTtsConfigSection(
+                endpoint = nativeTts,
+                vendorId = voiceTemplate.id,
+                label = label.ifBlank { providerName },
+                providerRepository = providerRepository,
+                onSaved = onSaved,
+            )
+        } else when (credentialType) {
             ProviderCredential.apiKey -> ApiKeyConfigSection(
                 providerType = providerType,
                 label = label,
@@ -518,6 +538,95 @@ private fun ConfigureProviderScreen(
         }
 
         Spacer(Modifier.height(24.dp))
+    }
+}
+
+@Composable
+private fun ColumnScope.NativeTtsConfigSection(
+    endpoint: NativeTtsEndpoint,
+    vendorId: String,
+    label: String,
+    providerRepository: ProviderRepository,
+    onSaved: () -> Unit,
+) {
+    var apiKey by remember { mutableStateOf("") }
+    var voiceId by remember(endpoint) {
+        mutableStateOf(if (endpoint == NativeTtsEndpoint.SENSE_TIME) DEFAULT_SENSE_TIME_VOICE else "")
+    }
+    val trimmedVoiceId = voiceId.trim()
+    val validVoiceId = isValidBreezeVoiceId(trimmedVoiceId)
+
+    SettingsSection(
+        header = stringResource(R.string.add_provider_credential),
+        footer = stringResource(R.string.add_provider_tts_credential_hint),
+    ) {
+        SettingsCardBlock {
+            RowLabel(text = stringResource(R.string.provider_list_api_key))
+            SectionTextField(
+                value = apiKey,
+                onValueChange = { apiKey = it },
+                visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                    keyboardType = androidx.compose.ui.text.input.KeyboardType.Password,
+                ),
+            )
+        }
+    }
+    SettingsSection(
+        header = stringResource(R.string.add_provider_tts_voice_id),
+        footer = stringResource(R.string.add_provider_tts_voice_id_hint),
+    ) {
+        SettingsCardBlock {
+            SectionTextField(
+                value = voiceId,
+                onValueChange = { voiceId = it },
+                placeholder = stringResource(R.string.add_provider_tts_voice_id),
+                isError = voiceId.isNotBlank() && !validVoiceId,
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(autoCorrectEnabled = false),
+            )
+        }
+    }
+    SettingsSection(header = stringResource(R.string.add_provider_endpoint)) {
+        SettingsCardBlock {
+            SectionTextField(value = endpoint.baseURL, onValueChange = {}, readOnly = true)
+        }
+    }
+
+    Spacer(Modifier.height(20.dp))
+    val saveOnce = rememberSaveOnce()
+    MinisButton(
+        onClick = {
+            if (!saveOnce.claim()) return@MinisButton
+            val instance = ProviderInstance(
+                id = UUID.randomUUID().toString(),
+                label = label.trim(),
+                providerType = ProviderType.openAI,
+                credentialType = ProviderCredential.apiKey,
+                customBaseURL = endpoint.baseURL,
+                appendV1Suffix = false,
+            )
+            providerRepository.addInstance(instance)
+            providerRepository.saveApiKey(instance.id, apiKey.trim())
+            // The voice ID is user-owned; the engine catalog cannot discover it.
+            providerRepository.addEntry(
+                ModelEntry(
+                    providerInstanceId = instance.id,
+                    baseModel = LLMModel(
+                        id = trimmedVoiceId,
+                        displayName = trimmedVoiceId,
+                        provider = vendorId,
+                        inputModalities = listOf("text"),
+                        outputModalities = listOf("audio"),
+                    ),
+                    isCustom = true,
+                ),
+            )
+            onSaved()
+        },
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+        enabled = isValidTtsApiKey(apiKey) && validVoiceId,
+    ) {
+        Text(stringResource(R.string.provider_list_add_provider))
     }
 }
 

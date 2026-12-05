@@ -480,7 +480,11 @@ internal suspend fun performTest(
                         // speaks in THAT voice, not the vendor default.
                         val data = voice.synthesize(
                             com.openminis.app.provider.voice.VoiceOutputRequest(
-                                input = "Hi! This is Minis testing text to speech.",
+                                input = if (voice is com.openminis.app.provider.voice.NativeTtsVoiceProvider) {
+                                    "你好，这是 AuraMinis 的语音试听。"
+                                } else {
+                                    "Hi! This is Minis testing text to speech."
+                                },
                                 model = entry.model.id,
                                 voice = entry.model.id,
                                 resolvedModel = entry.model,

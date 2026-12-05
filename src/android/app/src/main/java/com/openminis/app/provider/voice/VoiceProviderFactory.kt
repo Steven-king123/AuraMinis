@@ -1,6 +1,7 @@
 package com.openminis.app.provider.voice
 
 import android.util.Log
+import com.openminis.app.data.model.NativeTtsEndpoint
 import com.openminis.app.data.model.ProviderInstance
 import com.openminis.app.data.model.ProviderType
 
@@ -49,6 +50,9 @@ object VoiceProviderFactory {
                     )
                 }
                 when {
+                    NativeTtsEndpoint.BREEZE.matches(custom) -> BreezeVoiceProvider(instance.id, apiKey)
+                    NativeTtsEndpoint.SENSE_TIME.matches(custom) ->
+                        SenseTimeVoiceProvider(instance.id, instance.effectiveBaseURL ?: NativeTtsEndpoint.SENSE_TIME.baseURL, apiKey)
                     normalizedBase.contains("groq.com") ->
                         GroqVoiceProvider(instance.id, custom ?: "https://api.groq.com/openai", apiKey)
                     normalizedBase.contains("dashscope") ->

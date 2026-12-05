@@ -23,10 +23,9 @@ import kotlinx.coroutines.withTimeoutOrNull
  * via KaTeX, returning a Bitmap for inline-bubble display in markdown.
  *
  * Mirrors iOS KaTeXRenderer: one WebView is loaded from assets once,
- * each render call evaluates `renderMath(...)` JS, the bridge fires
- * `AndroidBridge.onRendered(w, h, err)` once KaTeX finishes laying out
- * the formula, then we snapshot the WebView with `view.draw(Canvas)`
- * after resizing it to the measured CSS size. Results are cached by
+ * each render evaluates `renderMath(...)` in snapshot mode. The asset reports
+ * both the natural CSS size for Compose and the viewport-fitted capture size
+ * for `view.draw(Canvas)`. Results are cached by
  * (latex, displayMode, fontSize, isDark) so re-renders during recompose
  * are free.
  *
@@ -35,6 +34,7 @@ import kotlinx.coroutines.withTimeoutOrNull
  * sharing the same WebView is enough — math formulas are small and
  * complete in tens of ms each once KaTeX is warm.
  */
+/** [size] is the natural formula size in CSS pixels (1 CSS px = 1 dp). */
 internal class KatexRenderResult(val bitmap: Bitmap, val size: IntSize)
 
 internal object KatexWebViewPool {
@@ -43,14 +43,8 @@ internal object KatexWebViewPool {
     private const val ASSET_HTML = "file:///android_asset/katex/katex-render.html"
     private const val DEFAULT_FONT_SIZE_PX = 17
     private const val RENDER_TIMEOUT_MS = 4_000L
-    // Layout viewport for the offscreen WebView, in PHYSICAL pixels. KaTeX
-    // needs this many px of width to lay out a formula before reporting its
-    // measured width via getBoundingClientRect(). On a density-2.625 device
-    // 8192 px ≈ 3120 CSS px ≈ enough for any sane single-line display
-    // formula or wide matrix. Smaller values caused wide formulas like
-    // `I_c = W_c^{\text{non-private}} \cdot \alpha_c + ...` (≈ 1000 CSS
-    // px wide) to be clipped at layout time, and the resulting bitmap
-    // showed only the leftmost portion.
+    // Fixed offscreen viewport in physical pixels. The page measures at its
+    // intrinsic size and scales any overflow into this viewport before paint.
     private const val LAYOUT_PIXELS = 8192
 
     /**
@@ -126,6 +120,8 @@ internal object KatexWebViewPool {
             }
             webView = null
             isReady = false
+            readyDeferred?.complete(Unit)
+            readyDeferred = null
         }
     }
 
@@ -133,8 +129,22 @@ internal object KatexWebViewPool {
     private var webView: WebView? = null
     @Volatile
     private var isReady = false
+    private data class SnapshotMeasurement(
+        val natural: IntSize,
+        val capture: IntSize,
+        val error: String,
+    )
+
+    private class SnapshotRequest(val id: Long) {
+        val result = CompletableDeferred<SnapshotMeasurement>()
+    }
+
+    private var nextRequestId = 0L // Guarded by mutex.
     @Volatile
-    private var pending: CompletableDeferred<Triple<Int, Int, String>>? = null
+    private var pending: SnapshotRequest? = null
+
+    fun cachedResult(latex: String, displayMode: Boolean, isDark: Boolean, fontSizePx: Int): KatexRenderResult? =
+        cache.get(cacheKey(latex, displayMode, isDark, fontSizePx))
 
     /**
      * Render [latex] via KaTeX. Returns null on error / timeout. Callers
@@ -167,25 +177,26 @@ internal object KatexWebViewPool {
         val wv = ensureWebView(appContext) ?: return null
         if (!awaitReady()) return null
 
-        val deferred = CompletableDeferred<Triple<Int, Int, String>>()
-        pending = deferred
+        val request = SnapshotRequest(++nextRequestId)
+        pending = request
+        try {
+            val js = "renderMath(" +
+                "'${latex.escapeForJs()}', " +
+                "$displayMode, $fontSizePx, $isDark, {id: ${request.id}})"
+            runOnMain { if (webView === wv) wv.evaluateJavascript(js, null) }
 
-        val js = "renderMath(" +
-            "'${latex.escapeForJs()}', " +
-            "$displayMode, " +
-            "$fontSizePx, " +
-            "$isDark" +
-            ")"
-        runOnMain { wv.evaluateJavascript(js, null) }
-
-        val (w, h, err) = withTimeoutOrNull(RENDER_TIMEOUT_MS) { deferred.await() }
-            ?: Triple(0, 0, "timeout")
-        pending = null
-        if (err.isNotEmpty() || w <= 0 || h <= 0) {
-            android.util.Log.w(TAG, "render failed latex='${latex.take(40)}' err=$err w=$w h=$h")
-            return null
+            val (natural, capture, err) = withTimeoutOrNull(RENDER_TIMEOUT_MS) { request.result.await() }
+                ?: SnapshotMeasurement(IntSize.Zero, IntSize.Zero, "timeout")
+            if (err.isNotEmpty() || natural.width <= 0 || natural.height <= 0 ||
+                capture.width <= 0 || capture.height <= 0
+            ) {
+                android.util.Log.w(TAG, "render failed latex='${latex.take(40)}' err=$err size=$natural capture=$capture")
+                return null
+            }
+            return runOnMainSync { if (webView === wv) snapshot(wv, natural, capture) else null }
+        } finally {
+            pending = null
         }
-        return runOnMainSync { snapshot(wv, w, h) }
     }
 
     private suspend fun ensureWebView(appContext: Context): WebView? {
@@ -197,8 +208,8 @@ internal object KatexWebViewPool {
     private fun createWebView(appContext: Context): WebView? {
         webView?.let { return it }
         val wv = WebView(appContext).apply {
-            // Offscreen layout — a real frame is required so KaTeX can measure
-            // the formula. We resize to the measured size before snapshotting.
+            // Keep a real, fixed offscreen frame; changing it between layout
+            // and draw can reflow KaTeX and clip leading glyphs.
             measure(
                 android.view.View.MeasureSpec.makeMeasureSpec(LAYOUT_PIXELS, android.view.View.MeasureSpec.EXACTLY),
                 android.view.View.MeasureSpec.makeMeasureSpec(LAYOUT_PIXELS, android.view.View.MeasureSpec.EXACTLY),
@@ -218,8 +229,8 @@ internal object KatexWebViewPool {
             settings.javaScriptEnabled = true
             settings.allowFileAccess = true
             settings.cacheMode = WebSettings.LOAD_NO_CACHE
-            addJavascriptInterface(JsBridge { w, h, err ->
-                pending?.complete(Triple(w, h, err))
+            addJavascriptInterface(JsBridge { id, measurement ->
+                pending?.takeIf { it.id == id }?.result?.complete(measurement)
             }, "AndroidBridge")
             webViewClient = object : WebViewClient() {
                 // [T-net-android-phase3] Settings > Network: answer the local entry's
@@ -231,6 +242,7 @@ internal object KatexWebViewPool {
 
                 override fun onPageFinished(view: WebView?, url: String?) {
                     super.onPageFinished(view, url)
+                    if (webView !== view) return
                     isReady = true
                     readyDeferred?.complete(Unit)
                 }
@@ -249,9 +261,11 @@ internal object KatexWebViewPool {
                     // Unblock anyone awaiting a render that can no longer
                     // arrive — the renderer that would have called the JS
                     // bridge is gone, so `pending` would hang until timeout.
-                    runCatching { pending?.complete(Triple(0, 0, "render process gone")) }
-                    runCatching { readyDeferred?.complete(Unit) }
-                    runCatching { releaseWebView() }
+                    if (webView === view) {
+                        pending?.result?.complete(SnapshotMeasurement(IntSize.Zero, IntSize.Zero, "render process gone"))
+                        readyDeferred?.complete(Unit)
+                        releaseWebView()
+                    }
                     return com.openminis.app.ui.webview.WebViewRenderProcess
                         .handle("KatexWebViewPool", detail)
                 }
@@ -262,24 +276,13 @@ internal object KatexWebViewPool {
         return wv
     }
 
-    private fun snapshot(wv: WebView, w: Int, h: Int): KatexRenderResult? {
+    private fun snapshot(wv: WebView, natural: IntSize, capture: IntSize): KatexRenderResult? {
         return try {
             val density = wv.context.resources.displayMetrics.density
-            // KaTeX reports `w`/`h` in CSS pixels (initial-scale=1.0 → 1 CSS px = 1 dp).
-            // The bitmap holds physical pixels (= CSS px × density). T208-5.
-            //
-            // Important (T208-6): do NOT resize the WebView before drawing.
-            // Resizing the body changes its CSS width, which causes the
-            // already-laid-out KaTeX HTML to reflow — and reflow shifts the
-            // span's left edge / triggers wrap. The previous code resized to
-            // pxW × pxH then drew, which captured the post-reflow layout
-            // (sometimes with the leading glyph clipped, e.g. the `Σ` cut
-            // from `\sum_{i=1}^{n} i^2`). Instead we keep the WebView at its
-            // full LAYOUT_PIXELS canvas and let canvas clipping crop to the
-            // formula's rectangle at (0,0)–(pxW,pxH). Equivalent to a CSS
-            // overflow-hidden viewport of exactly (pxW, pxH) physical px.
-            val rawW = (w * density).toInt().coerceAtLeast(1)
-            val rawH = (h * density).toInt().coerceAtLeast(1)
+            // Crop to the transformed paint bounds without resizing the WebView.
+            // Round up so the last physical pixel isn't dropped at fractional densities.
+            val rawW = kotlin.math.ceil(capture.width * density).toInt().coerceIn(1, wv.width)
+            val rawH = kotlin.math.ceil(capture.height * density).toInt().coerceIn(1, wv.height)
 
             // [GH#206] Clamp the snapshot. Previously rawW/rawH went straight
             // into createBitmap with no upper bound, so a wide display formula
@@ -313,9 +316,11 @@ internal object KatexWebViewPool {
             }
             val bitmap = Bitmap.createBitmap(pxW, pxH, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(bitmap)
-            if (scale < 1f) canvas.scale(scale, scale)
+            // Map the whole capture onto the bounded bitmap; using the nominal
+            // scale would crop a fractional pixel after flooring pxW/pxH.
+            canvas.scale(pxW.toFloat() / rawW, pxH.toFloat() / rawH)
             wv.draw(canvas)
-            KatexRenderResult(bitmap, IntSize(w, h))
+            KatexRenderResult(bitmap, natural)
         } catch (e: Throwable) {
             android.util.Log.w(TAG, "snapshot failed: ${e.message}")
             null
@@ -328,7 +333,7 @@ internal object KatexWebViewPool {
     private suspend fun awaitReady(): Boolean {
         if (isReady) return true
         val d = readyDeferred ?: CompletableDeferred<Unit>().also { readyDeferred = it }
-        val ok = withTimeoutOrNull(RENDER_TIMEOUT_MS) { d.await() } != null
+        val ok = withTimeoutOrNull(RENDER_TIMEOUT_MS) { d.await() } != null && isReady
         if (!ok) android.util.Log.w(TAG, "WebView never reached ready state")
         return ok
     }
@@ -363,10 +368,10 @@ internal object KatexWebViewPool {
             .replace("\n", "\\n")
             .replace("\r", "")
 
-    private class JsBridge(private val onResult: (Int, Int, String) -> Unit) {
+    private class JsBridge(private val onResult: (Long, SnapshotMeasurement) -> Unit) {
         @JavascriptInterface
-        fun onRendered(width: Int, height: Int, error: String) {
-            onResult(width, height, error)
+        fun onSnapshotRendered(id: Long, width: Int, height: Int, captureWidth: Int, captureHeight: Int, error: String) {
+            onResult(id, SnapshotMeasurement(IntSize(width, height), IntSize(captureWidth, captureHeight), error))
         }
     }
 }

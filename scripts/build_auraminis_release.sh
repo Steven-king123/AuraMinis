@@ -6,6 +6,8 @@ cd "$ROOT/src/android"
  :app:testGithubReleaseUnitTest \
  --tests 'com.openminis.app.memory.*' \
  --tests 'com.openminis.app.ui.chat.DisplayMath*Test' \
+ --tests 'com.openminis.app.provider.voice.NativeTtsVoiceProvidersTest' \
+ --tests 'com.openminis.app.speech.ReadAloudAudioFocusTest' \
  --tests 'com.openminis.app.ui.chat.ChatBackground*Test' \
  --tests 'com.openminis.app.ui.chat.WallpaperPolicyTest' \
  --tests 'com.openminis.app.ui.chat.ChatGlass*Test' \
