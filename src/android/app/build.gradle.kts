@@ -39,8 +39,8 @@ android {
         minSdk = 26
         targetSdk = 35
         // AuraMinis starts an independent release/version/signing lineage.
-        versionCode = 45
-        versionName = "1.1.0"
+        versionCode = 46
+        versionName = "1.1.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

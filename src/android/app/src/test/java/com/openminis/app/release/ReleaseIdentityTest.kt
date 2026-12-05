@@ -11,8 +11,8 @@ import java.io.File
 class ReleaseIdentityTest {
     @Test fun independentIdentityAndUpdateIsolation() {
         assertEquals("io.github.stevenking123.auraminis", BuildConfig.APPLICATION_ID)
-        assertEquals(45, BuildConfig.VERSION_CODE)
-        assertEquals("1.1.0", BuildConfig.VERSION_NAME)
+        assertEquals(46, BuildConfig.VERSION_CODE)
+        assertEquals("1.1.1", BuildConfig.VERSION_NAME)
         assertFalse(BuildConfig.SELF_UPDATE)
         assertFalse(BuildConfig.AUTO_UPDATE_CHECK)
         assertFalse(BuildConfig.IN_APP_INSTALL)
