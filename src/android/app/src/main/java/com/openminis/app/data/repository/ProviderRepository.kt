@@ -27,6 +27,7 @@ import com.openminis.app.data.model.ProviderCredential
 import com.openminis.app.data.model.ProviderInstance
 import com.openminis.app.data.model.ProviderType
 import com.openminis.app.data.model.RoutingStrategy
+import com.openminis.app.data.model.SenseTimeTokenPlan
 import com.openminis.app.data.model.SubAgentDefinition
 import com.openminis.app.data.model.SubAgentRoster
 import com.openminis.app.logging.AppLogger
@@ -734,7 +735,7 @@ class ProviderRepository(private val context: Context) {
         )
     }
 
-    fun addInstance(instance: ProviderInstance): Unit = synchronized(configLock) {
+    fun addInstance(instance: ProviderInstance, initialEntries: List<ModelEntry> = emptyList()): Unit = synchronized(configLock) {
         ensureConfigLoaded()
         val config = workingCopy()
         config.instances.add(instance)
@@ -784,6 +785,9 @@ class ProviderRepository(private val context: Context) {
                 "[Voice] addInstance seeded ${voiceSeeds.size} voice-template models for ${instance.label}",
             )
         }
+        // Persist native voice entries in the same update as the provider, so
+        // refresh never sees a newly configured voice-only instance as empty.
+        config.modelEntries.addAll(initialEntries)
         saveConfig(config)
         // Stale from the start so the next background sweep (or an explicit
         // triggerBackgroundRefreshIfStale call) will fetch it.
@@ -811,9 +815,15 @@ class ProviderRepository(private val context: Context) {
         val config = workingCopy()
         var changed = false
         for (instance in config.instances) {
+            // Pair legacy native TokenPlan setups without touching their saved
+            // voices or binding ASR automatically. Chat catalogs use discovery.
+            val instanceEntries = config.modelEntries.filter { it.providerInstanceId == instance.id }
+            SenseTimeTokenPlan.missingTranscriptionEntry(instance, instanceEntries)?.let {
+                config.modelEntries.add(it)
+                changed = true
+            }
             val tpl = VoiceProviderTemplate.template(instance.customBaseURL) ?: continue
             val templateById = tpl.mockModels.associateBy { it.id }
-            val instanceEntries = config.modelEntries.filter { it.providerInstanceId == instance.id }
             val existingIds = instanceEntries.map { it.baseModel.id }.toSet()
 
             // Remove stale template seeds (exact seed shape only) not in the
@@ -2548,11 +2558,7 @@ class ProviderRepository(private val context: Context) {
         val before = existingEntries.map { it.baseModel.id }.toSet()
         if (instance.providerType == ProviderType.openAI || instance.providerType == ProviderType.openAIResponses) {
             val base = instance.customBaseURL
-            val configuredTokenPlanVoiceOnly = NativeTtsEndpoint.SENSE_TIME.matches(base) &&
-                existingEntries.isNotEmpty() && existingEntries.all {
-                    it.isCustom && it.baseModel.provider == "sensetime" && it.model.isVoiceOutputCandidate
-                }
-            if (NativeTtsEndpoint.BREEZE.matches(base) || configuredTokenPlanVoiceOnly) {
+            if (NativeTtsEndpoint.BREEZE.matches(base) || SenseTimeTokenPlan.isConfiguredVoiceOnly(instance, existingEntries)) {
                 // Discovery would list engines rather than user-configured voices.
                 // Keep generic model discovery for existing TokenPlan chat instances.
                 return@withContext ModelRefreshOutcome(ModelRefreshSource.KEPT, before.size, 0, 0, null)

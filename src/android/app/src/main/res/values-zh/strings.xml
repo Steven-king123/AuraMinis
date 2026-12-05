@@ -1092,6 +1092,7 @@
     <string name="add_provider_tts_voice_id">音色 ID</string>
     <string name="add_provider_tts_voice_id_hint">请输入服务商提供的音色 ID，不要填写引擎名称。</string>
     <string name="add_provider_tts_credential_hint">密钥保存在加密存储中，仅在合成语音时直接发送给服务商。</string>
+    <string name="add_provider_tokenplan_voice_credential_hint">语音合成和转写共用同一个 TokenPlan API 密钥。转写需要你的 TokenPlan 账户拥有 seed-asr-2.0 的调用权限。</string>
     <string name="add_provider_endpoint_anthropic_hint">官方 Anthropic 端点可直接使用。若是第三方的 Anthropic 兼容服务（例如 Mimo），基础 URL 可能需要加上“/anthropic”之类的路径后缀，请查阅该提供商的文档。该 URL 会原样使用，并在末尾追加“/v1/messages”。</string>
     <string name="add_provider_custom_api_base_optional">自定义 API 地址（可选）</string>
     <string name="add_provider_authentication">认证</string>

@@ -7,6 +7,7 @@ cd "$ROOT/src/android"
  --tests 'com.openminis.app.memory.*' \
  --tests 'com.openminis.app.ui.chat.DisplayMath*Test' \
  --tests 'com.openminis.app.provider.voice.NativeTtsVoiceProvidersTest' \
+ --tests 'com.openminis.app.provider.voice.SenseTimeTokenPlanAsrTest' \
  --tests 'com.openminis.app.speech.ReadAloudAudioFocusTest' \
  --tests 'com.openminis.app.ui.chat.ChatBackground*Test' \
  --tests 'com.openminis.app.ui.chat.WallpaperPolicyTest' \

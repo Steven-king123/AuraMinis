@@ -76,6 +76,7 @@ import com.openminis.app.data.model.NativeTtsEndpoint
 import com.openminis.app.data.model.ProviderCredential
 import com.openminis.app.data.model.ProviderInstance
 import com.openminis.app.data.model.ProviderType
+import com.openminis.app.data.model.SenseTimeTokenPlan
 import com.openminis.app.data.repository.ProviderRepository
 import com.openminis.app.provider.voice.DEFAULT_SENSE_TIME_VOICE
 import com.openminis.app.provider.voice.isValidBreezeVoiceId
@@ -480,7 +481,7 @@ private fun ConfigureProviderScreen(
     var customBaseURL by remember { mutableStateOf(voiceTemplate?.baseURL ?: "") }
     val nativeTts = when (voiceTemplate?.id) {
         "breeze" -> NativeTtsEndpoint.BREEZE
-        "sensetime" -> NativeTtsEndpoint.SENSE_TIME
+        SenseTimeTokenPlan.VENDOR_ID -> NativeTtsEndpoint.SENSE_TIME
         else -> null
     }
     val providerName = voiceTemplate?.name ?: providerType.displayName
@@ -550,15 +551,20 @@ private fun ColumnScope.NativeTtsConfigSection(
     onSaved: () -> Unit,
 ) {
     var apiKey by remember { mutableStateOf("") }
+    val isTokenPlan = endpoint == NativeTtsEndpoint.SENSE_TIME
     var voiceId by remember(endpoint) {
-        mutableStateOf(if (endpoint == NativeTtsEndpoint.SENSE_TIME) DEFAULT_SENSE_TIME_VOICE else "")
+        mutableStateOf(if (isTokenPlan) DEFAULT_SENSE_TIME_VOICE else "")
     }
     val trimmedVoiceId = voiceId.trim()
-    val validVoiceId = isValidBreezeVoiceId(trimmedVoiceId)
+    val validVoiceId = isValidBreezeVoiceId(trimmedVoiceId) &&
+        (!isTokenPlan || trimmedVoiceId != SenseTimeTokenPlan.ASR_MODEL_ID)
 
     SettingsSection(
         header = stringResource(R.string.add_provider_credential),
-        footer = stringResource(R.string.add_provider_tts_credential_hint),
+        footer = stringResource(
+            if (isTokenPlan) R.string.add_provider_tokenplan_voice_credential_hint
+            else R.string.add_provider_tts_credential_hint,
+        ),
     ) {
         SettingsCardBlock {
             RowLabel(text = stringResource(R.string.provider_list_api_key))
@@ -605,22 +611,25 @@ private fun ColumnScope.NativeTtsConfigSection(
                 customBaseURL = endpoint.baseURL,
                 appendV1Suffix = false,
             )
-            providerRepository.addInstance(instance)
-            providerRepository.saveApiKey(instance.id, apiKey.trim())
             // The voice ID is user-owned; the engine catalog cannot discover it.
-            providerRepository.addEntry(
-                ModelEntry(
-                    providerInstanceId = instance.id,
-                    baseModel = LLMModel(
-                        id = trimmedVoiceId,
-                        displayName = trimmedVoiceId,
-                        provider = vendorId,
-                        inputModalities = listOf("text"),
-                        outputModalities = listOf("audio"),
-                    ),
-                    isCustom = true,
+            val voiceEntry = ModelEntry(
+                providerInstanceId = instance.id,
+                baseModel = LLMModel(
+                    id = trimmedVoiceId,
+                    displayName = trimmedVoiceId,
+                    provider = vendorId,
+                    inputModalities = listOf("text"),
+                    outputModalities = listOf("audio"),
                 ),
+                isCustom = true,
             )
+            val voiceEntries = if (isTokenPlan) {
+                listOf(voiceEntry, SenseTimeTokenPlan.transcriptionEntry(instance.id))
+            } else {
+                listOf(voiceEntry)
+            }
+            providerRepository.addInstance(instance, initialEntries = voiceEntries)
+            providerRepository.saveApiKey(instance.id, apiKey.trim())
             onSaved()
         },
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
