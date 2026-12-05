@@ -179,6 +179,10 @@ android {
 
     testOptions {
         unitTests.isReturnDefaultValues = true
+        unitTests.all {
+            // Robolectric downloads its instrumented Android SDK at test runtime.
+            it.systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
+        }
     }
 
     // [T-android-downgrade-compat] MigrationTestHelper loads the exported
