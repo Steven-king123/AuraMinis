@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="model_wallpaper_preview_title">Model wallpaper preview</string>
+    <string name="model_wallpaper_preview_help">Choose a model to preview its wallpaper. Your chat settings won’t change.</string>
+    <string name="model_wallpaper_preview_loading">Loading wallpaper…</string>
+    <string name="model_wallpaper_preview_unavailable">Couldn’t load wallpaper</string>
+    <string name="model_wallpaper_preview_replay">Replay entrance</string>
+    <string name="model_wallpaper_preview_deepseek">DeepSeek</string>
+    <string name="model_wallpaper_preview_chatgpt">ChatGPT</string>
+    <string name="model_wallpaper_preview_gemini">Gemini</string>
+    <string name="model_wallpaper_preview_claude">Claude</string>
+</resources>

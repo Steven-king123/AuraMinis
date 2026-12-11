@@ -631,6 +631,8 @@ class OpenAIProvider private constructor(
      */
     private val isCodexImageModel: Boolean get() = isOAuth && model.id in CODEX_IMAGE_MODEL_IDS
 
+    override val streamIncludesSystemPrompt: Boolean get() = !isCodexImageModel
+
     private suspend fun getToken(): String {
         oauthTokenProvider?.let { return it() }
         return apiKey ?: throw LLMError.InvalidApiKey()

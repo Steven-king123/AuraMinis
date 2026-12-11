@@ -9,4 +9,8 @@
     <string name="chat_glass_preview_toolbar">聊天 · 玻璃效果预览</string>
     <string name="chat_glass_preview_status">工具运行中…</string>
     <string name="chat_glass_preview_input">输入消息…</string>
+    <string name="chat_wallpaper_model_entrance_title">模型登场动效</string>
+    <string name="chat_wallpaper_model_entrance_help">新建对话时播放一次；在空白对话切换模型系列时也会播放。已有消息时仅淡化切换壁纸。</string>
+    <string name="chat_wallpaper_model_families_title">模型专属壁纸</string>
+    <string name="chat_wallpaper_model_families_help">在聊天中为 DeepSeek、ChatGPT、Gemini 或 Claude 使用专属壁纸。其他模型仍使用常规聊天壁纸。</string>
 </resources>

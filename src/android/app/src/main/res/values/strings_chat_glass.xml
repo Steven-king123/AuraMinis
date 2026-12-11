@@ -9,4 +9,8 @@
     <string name="chat_glass_preview_toolbar">Chat · Glass preview</string>
     <string name="chat_glass_preview_status">Tool is running…</string>
     <string name="chat_glass_preview_input">Message…</string>
+    <string name="chat_wallpaper_model_entrance_title">Model entrance animation</string>
+    <string name="chat_wallpaper_model_entrance_help">Play once when opening a new chat, or when changing model families in an empty chat. Chats with messages use a quick wallpaper fade.</string>
+    <string name="chat_wallpaper_model_families_title">Model wallpapers</string>
+    <string name="chat_wallpaper_model_families_help">Use DeepSeek, ChatGPT, Gemini, or Claude artwork in chat. Other models use your regular chat wallpaper.</string>
 </resources>

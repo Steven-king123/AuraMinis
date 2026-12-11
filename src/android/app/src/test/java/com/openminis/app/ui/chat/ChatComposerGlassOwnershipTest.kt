@@ -86,7 +86,7 @@ class ChatComposerGlassOwnershipTest {
 
     @Test fun wallpaperAndMessagesRemainSeparateLiveSources() {
         val screen = code(chatPath)
-        assertTrue(screen.contains("ChatBackgroundLayer(Modifier.matchParentSize().chatGlassSource())"))
+        assertTrue(screen.contains("ChatBackgroundLayer(wallpaperScene, Modifier.matchParentSize().chatGlassSource())"))
         assertTrue(screen.contains(".chatGlassSource(zIndex = 1f)"))
         assertEquals(2, Regex("\\.chatGlassSource\\s*\\(").findAll(screen).count())
         val glass = code("ui/chat/ChatGlass.kt")

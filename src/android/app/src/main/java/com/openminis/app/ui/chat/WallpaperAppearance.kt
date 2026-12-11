@@ -41,6 +41,7 @@ internal data class WallpaperCatalog(
     val systemIsDark: Boolean,
     val readableFiles: Map<String, File>,
     val bundledAssets: Map<WallpaperSlot, String>,
+    val chatFallbackReady: Boolean = true,
 ) {
     fun customFile(slot: WallpaperSlot): File? = readableFiles[appearance.choices.filenames[slot]]
 
@@ -52,7 +53,10 @@ internal data class WallpaperCatalog(
     }
 
     fun chatState(): ChatBackgroundState {
-        val wallpaper = resolve(WallpaperSurface.CHAT)
+        return chatState(resolve(WallpaperSurface.CHAT))
+    }
+
+    fun chatState(wallpaper: ResolvedWallpaper): ChatBackgroundState {
         return ChatBackgroundState(
             file = wallpaper.file,
             dim = appearance.dim,
@@ -82,7 +86,8 @@ internal fun rememberWallpaperCatalog(): State<WallpaperCatalog> {
     val systemIsDark = rememberUpdatedState(isSystemInDarkTheme())
     val appearance = remember(prefs) { mutableStateOf(prefs.readWallpaperAppearance()) }
     val readableFiles = remember(context) { mutableStateOf(emptyMap<String, File>()) }
-    val bundledAssets = remember(context) { mutableStateOf(emptyMap<WallpaperSlot, String>()) }
+    val validatedNames = remember(context) { mutableStateOf(emptySet<String>()) }
+    val bundledAssets = remember(context) { mutableStateOf<Map<WallpaperSlot, String>?>(null) }
 
     DisposableEffect(prefs) {
         val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
@@ -102,6 +107,7 @@ internal fun rememberWallpaperCatalog(): State<WallpaperCatalog> {
                 }
             }
         }
+        validatedNames.value = filenames
     }
     LaunchedEffect(context) {
         bundledAssets.value = withContext(Dispatchers.IO) {
@@ -113,8 +119,17 @@ internal fun rememberWallpaperCatalog(): State<WallpaperCatalog> {
             bundledWallpaperModels(names)
         }
     }
-    return remember(appearance, readableFiles, bundledAssets, systemIsDark) {
-        derivedStateOf { WallpaperCatalog(appearance.value, systemIsDark.value, readableFiles.value, bundledAssets.value) }
+    return remember(appearance, readableFiles, validatedNames, bundledAssets, systemIsDark) {
+        derivedStateOf {
+            val current = appearance.value
+            val assets = bundledAssets.value
+            val currentChatNames = listOfNotNull(
+                current.choices.filenames[WallpaperSlot.CHAT_LIGHT],
+                current.choices.filenames[WallpaperSlot.CHAT_DARK],
+            )
+            WallpaperCatalog(current, systemIsDark.value, readableFiles.value, assets.orEmpty(),
+                assets != null && validatedNames.value.containsAll(currentChatNames))
+        }
     }
 }
 
@@ -131,6 +146,8 @@ private fun SharedPreferences.readWallpaperAppearance(): WallpaperAppearance {
             chatMode = WallpaperMode.parse(read[WallpaperSurface.CHAT.modeKey] as? String),
             homeMode = WallpaperMode.parse(read[WallpaperSurface.HOME.modeKey] as? String),
             homeFollowsChat = read[WallpaperPreferencePolicy.HOME_FOLLOWS_CHAT_KEY] as? Boolean ?: true,
+            modelFamiliesEnabled = read[WallpaperPreferencePolicy.MODEL_FAMILIES_KEY] as? Boolean ?: false,
+            modelEntranceEnabled = read[WallpaperPreferencePolicy.MODEL_ENTRANCE_KEY] as? Boolean ?: false,
         ),
         dim = ChatBackgroundPolicy.dim(read[ChatBackgroundPolicy.DIM_KEY] as? Float ?: ChatBackgroundPolicy.DEFAULT_DIM),
         messageOpacity = ChatBackgroundPolicy.messageOpacity(

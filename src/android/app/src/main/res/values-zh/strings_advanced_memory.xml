@@ -45,7 +45,8 @@
     <string name="am_add">新增记忆</string>
     <string name="am_edit">编辑记忆</string>
     <string name="am_delete">删除记忆</string>
-    <string name="am_more">显示更多</string>
+    <string name="am_expand_records">展开记忆记录</string>
+    <string name="am_collapse_records">收起记忆记录</string>
     <string name="am_content">记忆内容</string>
     <string name="am_edit_help">本地保存并保护记录，不会被自动覆盖。保存后需重建向量索引。</string>
     <string name="am_delete_disclosure">永久删除此记录吗？内容和向量将被移除。保留来源对话标记，以避免自动重新创建。此操作无法撤销。</string>
@@ -63,7 +64,11 @@
     <string name="am_score">总分 %1$.3f · 词法 %2$.3f · 语义 %3$s</string>
     <string name="am_none">不可用</string>
     <string name="am_lexical_fallback">向量请求失败，仅显示本地词法结果：%1$s</string>
-    <string name="am_maintenance">索引维护与手动摘要</string>
+    <string name="am_maintenance">索引维护</string>
+    <string name="am_expand_details">展开高级记忆设置</string>
+    <string name="am_collapse_details">收起高级记忆设置</string>
+    <string name="am_manual_summary">从对话生成场景记忆</string>
+    <string name="am_manual_summary_hint">填写对话的唯一 ID，不是对话标题。重建已有记忆的索引不需要对话 ID。</string>
     <string name="am_reindex">重建记录索引</string>
     <string name="am_reindex_disclosure">将已存储的高级记忆文本发送至所选向量供应商以重建索引吗？可能产生云端费用。原始文本仍保存在本地规范存储中。您可取消操作，已完成的项目会保留。不会导入标准记忆文件或历史对话。</string>
     <string name="am_session_id">来源对话 ID</string>

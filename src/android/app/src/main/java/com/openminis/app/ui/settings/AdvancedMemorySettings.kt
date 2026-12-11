@@ -7,6 +7,9 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -29,9 +32,9 @@ import kotlinx.coroutines.withContext
 import java.util.Locale
 import kotlin.math.roundToInt
 
-/** Embedded in MemoryManagementScreen's scrollable SettingsScaffold; never starts model work on entry. */
+/** Owns the one scroll surface for the memory settings page. */
 @Composable
-fun AdvancedMemorySettings() {
+fun AdvancedMemorySettings(standardMemory: @Composable () -> Unit) {
     val context = LocalContext.current.applicationContext
     var store by remember { mutableStateOf<AdvancedMemoryStore?>(null) }
     var failure by remember { mutableStateOf<String?>(null) }
@@ -48,19 +51,24 @@ fun AdvancedMemorySettings() {
     }
     val ready = store
     if (ready == null) {
-        SettingsSection(header = stringResource(R.string.am_title)) {
-            SettingsCardBlock {
-                Text(failure ?: stringResource(R.string.am_loading))
-                if (failure != null) TextButton(onClick = { retry++ }) { Text(stringResource(R.string.am_retry)) }
+        LazyColumn(Modifier.fillMaxSize()) {
+            item {
+                SettingsSection(header = stringResource(R.string.am_title)) {
+                    SettingsCardBlock {
+                        Text(failure ?: stringResource(R.string.am_loading))
+                        if (failure != null) TextButton(onClick = { retry++ }) { Text(stringResource(R.string.am_retry)) }
+                    }
+                }
             }
+            item { standardMemory() }
         }
     } else {
-        AdvancedMemoryContent(ready)
+        AdvancedMemoryContent(ready, standardMemory)
     }
 }
 
 @Composable
-private fun AdvancedMemoryContent(store: AdvancedMemoryStore) {
+private fun AdvancedMemoryContent(store: AdvancedMemoryStore, standardMemory: @Composable () -> Unit) {
     val context = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     val config by store.config.collectAsState()
@@ -82,12 +90,13 @@ private fun AdvancedMemoryContent(store: AdvancedMemoryStore) {
     var deleting by remember { mutableStateOf<MemoryRecord?>(null) }
     var filter by remember { mutableStateOf("") }
     var category by remember { mutableStateOf<MemoryKind?>(null) }
-    var shown by remember { mutableStateOf(25) }
+    var recordsExpanded by rememberSaveable { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     var useEmbedding by remember { mutableStateOf(false) }
     var hits by remember { mutableStateOf<List<MemoryHit>?>(null) }
     var testedThreshold by remember { mutableStateOf(config.threshold) }
     var sourceSession by remember { mutableStateOf("") }
+    var detailsExpanded by rememberSaveable { mutableStateOf(false) }
 
     // Keep this effect and the operation scope OUTSIDE the enabled-only composition.
     // Disabling folds the UI; it must not cancel its own config write or clear saved settings.
@@ -156,175 +165,217 @@ private fun AdvancedMemoryContent(store: AdvancedMemoryStore) {
         return "${entry.model.displayName} · ${provider?.label.orEmpty()}"
     }
 
-    SettingsSection(header = stringResource(R.string.am_title), headerHelp = stringResource(R.string.am_mode_help)) {
-        SettingsSwitchRow(
-            title = stringResource(R.string.am_enabled),
-            checked = config.enabled, enabled = !busy,
-            onCheckedChange = { value -> update(requireEnabled = false) { it.copy(enabled = value) } },
-            showDivider = false,
-        )
-    }
-
-    // Necessary operation feedback survives collapse; routine status does not.
-    if (AdvancedMemoryUiPolicy.showStatus(config.enabled, busy, error,
-            message == context.getString(R.string.am_cancelled))) {
-        SettingsSection(header = stringResource(R.string.am_status)) {
-            SettingsCardBlock {
-                Text(message.ifBlank { context.getString(R.string.am_ready) },
-                    color = if (error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
-                if (config.enabled && runtimeStatus.isNotBlank()) Text(runtimeStatus, style = MaterialTheme.typography.bodySmall)
-                if (busy) {
-                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
-                    TextButton(onClick = { operation?.cancel() }) { Text(stringResource(R.string.am_cancel_operation)) }
-                }
-            }
-        }
-    }
-
-    // Everything advanced, including all dialogs, leaves composition when disabled.
-    if (config.enabled) {
-    SettingsSection {
-        SettingsCardBlock {
-            SettingsHelpLabel(title = stringResource(R.string.am_models), help = stringResource(R.string.am_embedding_help))
-        }
-        SettingsValueRow(stringResource(R.string.am_summarizer), modelLabel(config.summarizerEntryId),
-            onClick = if (!busy) ({ picker = "summary" }) else null)
-        SettingsValueRow(stringResource(R.string.am_embedding), modelLabel(config.embeddingEntryId),
-            onClick = if (!busy) ({ picker = "embedding" }) else null, showDivider = false)
-    }
-
-    SettingsSection(header = stringResource(R.string.am_retrieval)) {
-        var threshold by remember(config.threshold) { mutableStateOf(config.threshold) }
-        SettingsCardBlock {
-            SettingsHelpLabel(title = stringResource(R.string.am_threshold, threshold.toDouble()),
-                help = stringResource(R.string.am_threshold_help))
-            Slider(value = threshold, onValueChange = { threshold = it }, valueRange = 0f..1f, enabled = !busy,
-                onValueChangeFinished = { update { it.copy(threshold = threshold) } })
-        }
-        var maxResults by remember(config.maxResults) { mutableStateOf(config.maxResults.toFloat()) }
-        SettingsCardBlock {
-            Text(stringResource(R.string.am_max_results, maxResults.roundToInt()))
-            Slider(value = maxResults, onValueChange = { maxResults = it }, valueRange = 1f..20f, steps = 18,
-                enabled = !busy, onValueChangeFinished = { update { it.copy(maxResults = maxResults.roundToInt()) } })
-        }
-    }
-
-    SettingsSection(header = stringResource(R.string.am_automatic), headerHelp = stringResource(R.string.am_auto_help),
-        footer = stringResource(R.string.am_auto_cost)) {
-        if (config.summarizerEntryId.isBlank()) SettingsCardBlock {
-            Text(stringResource(R.string.am_need_summarizer), style = MaterialTheme.typography.bodySmall)
-        }
-        SettingsSwitchRow(title = stringResource(R.string.am_auto_enable), checked = config.autoConsolidate,
-            enabled = !busy && config.enabled && config.summarizerEntryId.isNotBlank(),
-            onCheckedChange = { if (it) confirmAuto = true else update { c -> c.copy(autoConsolidate = false) } },
-            showDivider = false)
-        var idle by remember(config.idleMinutes) { mutableStateOf(config.idleMinutes.toFloat()) }
-        SettingsCardBlock {
-            Text(stringResource(R.string.am_idle, idle.roundToInt()))
-            Slider(value = idle, onValueChange = { idle = it }, valueRange = 1f..240f, steps = 238,
-                enabled = !busy, onValueChangeFinished = { update { it.copy(idleMinutes = idle.roundToInt()) } })
-        }
-    }
-
     val visible = remember(records, category, filter) {
         records.filter { !it.deleted && (category == null || it.kind == category) &&
             (filter.isBlank() || it.content.contains(filter, ignoreCase = true) || it.sourceSessionId.orEmpty().contains(filter, ignoreCase = true)) }
             .sortedByDescending { it.updatedAt }
     }
-    SettingsSection(header = stringResource(R.string.am_manage)) {
-        SettingsCardBlock {
-            OutlinedTextField(value = filter, onValueChange = { filter = it; shown = 25 },
-                label = { Text(stringResource(R.string.am_filter)) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf<MemoryKind?>(null, MemoryKind.CORE, MemoryKind.EPISODE).forEach { kind ->
-                    FilterChip(selected = category == kind, onClick = { category = kind; shown = 25 },
-                        label = { Text(kindLabel(kind)) })
-                }
+    // One scroll surface: all matches are available but only visible rows are composed.
+    LazyColumn(Modifier.fillMaxSize()) {
+        item(key = "advanced-memory-mode") {
+            SettingsSection(header = stringResource(R.string.am_title), headerHelp = stringResource(R.string.am_mode_help)) {
+                SettingsSwitchRow(
+                    title = stringResource(R.string.am_enabled),
+                    checked = config.enabled, enabled = !busy,
+                    onCheckedChange = { value -> update(requireEnabled = false) { it.copy(enabled = value) } },
+                    showDivider = false,
+                )
             }
-            Text(stringResource(R.string.am_count, visible.size))
-            TextButton(enabled = !busy, onClick = { editing = null; editorOpen = true }) { Text(stringResource(R.string.am_add)) }
-        }
-        if (visible.isEmpty()) SettingsCardBlock { Text(stringResource(R.string.am_empty)) }
-        visible.take(shown).forEach { record ->
-            SettingsCardBlock {
-                Text(kindLabel(record.kind), style = MaterialTheme.typography.labelLarge)
-                Text(record.content, maxLines = 5)
-                Text(stringResource(if (record.manual) R.string.am_manual else R.string.am_generated), style = MaterialTheme.typography.labelSmall)
-                Text(stringResource(if (record.vector.isEmpty()) R.string.am_vector_missing else R.string.am_vector_present), style = MaterialTheme.typography.labelSmall)
-                if (record.sourceSessionId != null) Text(stringResource(R.string.am_source, record.sourceSessionId), style = MaterialTheme.typography.bodySmall)
-                Row {
-                    TextButton(enabled = !busy, onClick = { editing = record; editorOpen = true }) { Text(stringResource(R.string.am_edit)) }
-                    TextButton(enabled = !busy, onClick = { deleting = record }) { Text(stringResource(R.string.am_delete)) }
-                }
-            }
-        }
-        if (shown < visible.size) SettingsCardBlock { TextButton(onClick = { shown += 25 }) { Text(stringResource(R.string.am_more)) } }
-    }
 
-    SettingsSection(header = stringResource(R.string.am_test), headerHelp = stringResource(R.string.am_test_help)) {
-        SettingsCardBlock {
-            OutlinedTextField(value = query, onValueChange = { query = it; hits = null },
-                label = { Text(stringResource(R.string.am_query)) }, modifier = Modifier.fillMaxWidth())
-        }
-        SettingsSwitchRow(title = stringResource(R.string.am_test_embedding), subtitle = stringResource(R.string.am_query_disclosure),
-            checked = useEmbedding, onCheckedChange = { useEmbedding = it; hits = null }, enabled = !busy, showDivider = false)
-        SettingsCardBlock {
-            TextButton(enabled = !busy && query.isNotBlank(), onClick = {
-                val text = query.trim().take(AdvancedMemoryPolicy.MAX_QUERY_CHARS)
-                val semantic = useEmbedding
-                runOperation {
-                    val snapshot = store.config.value
-                    var vector: List<Float>? = null
-                    var fingerprint: String? = null
-                    var embeddingError: String? = null
-                    if (semantic) {
-                        try {
-                            val result = withContext(Dispatchers.IO) { AdvancedMemoryRuntime.models(context).embed(text, snapshot.embeddingEntryId) }
-                            fingerprint = result.first
-                            vector = result.second
-                        } catch (e: CancellationException) { throw e
-                        } catch (e: Exception) { embeddingError = e.message ?: context.getString(R.string.am_failed) }
+            // Necessary operation feedback survives collapse; routine status does not.
+            if (AdvancedMemoryUiPolicy.showStatus(config.enabled && detailsExpanded, busy, error,
+                    message == context.getString(R.string.am_cancelled))) {
+                SettingsSection(header = stringResource(R.string.am_status)) {
+                    SettingsCardBlock {
+                        Text(message.ifBlank { context.getString(R.string.am_ready) },
+                            color = if (error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
+                        if (config.enabled && runtimeStatus.isNotBlank()) Text(runtimeStatus, style = MaterialTheme.typography.bodySmall)
+                        if (busy) {
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
+                            TextButton(onClick = { operation?.cancel() }) { Text(stringResource(R.string.am_cancel_operation)) }
+                        }
                     }
-                    val result = withContext(Dispatchers.IO) {
-                        // search returns rejected candidates too; limit controls acceptance, NOT candidate visibility.
-                        store.search(text, vector, fingerprint, limit = snapshot.maxResults, threshold = snapshot.threshold)
+                }
+            }
+            if (config.enabled) {
+                SettingsSection {
+                    val disclosure = stringResource(if (detailsExpanded) R.string.am_collapse_details else R.string.am_expand_details)
+                    SettingsRow(
+                        title = disclosure,
+                        onClick = { detailsExpanded = !detailsExpanded },
+                        showChevron = false,
+                        showDivider = false,
+                        trailing = {
+                            Icon(if (detailsExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore, contentDescription = null)
+                        },
+                    )
+                }
+            }
+        }
+        if (config.enabled && detailsExpanded) {
+            item(key = "advanced-memory-controls") {
+                SettingsSection {
+                    SettingsCardBlock {
+                        SettingsHelpLabel(title = stringResource(R.string.am_models), help = stringResource(R.string.am_embedding_help))
                     }
-                    testedThreshold = snapshot.threshold
-                    hits = result
-                    message = if (embeddingError == null) context.getString(R.string.am_test_done, result.size)
-                        else context.getString(R.string.am_lexical_fallback, embeddingError)
+                    SettingsValueRow(stringResource(R.string.am_summarizer), modelLabel(config.summarizerEntryId),
+                        onClick = if (!busy) ({ picker = "summary" }) else null)
+                    SettingsValueRow(stringResource(R.string.am_embedding), modelLabel(config.embeddingEntryId),
+                        onClick = if (!busy) ({ picker = "embedding" }) else null, showDivider = false)
                 }
-            }) { Text(stringResource(R.string.am_run_test)) }
-            if (hits != null) {
-                Text(stringResource(R.string.am_test_snapshot, testedThreshold.toDouble()))
-                if (hits!!.isEmpty()) Text(stringResource(R.string.am_no_candidates))
-                hits!!.forEach { hit ->
-                    HorizontalDivider(Modifier.padding(vertical = 8.dp))
-                    Text(hit.record.content, maxLines = 5)
-                    Text(stringResource(if (hit.accepted) R.string.am_accepted else R.string.am_rejected),
-                        color = if (hit.accepted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(stringResource(R.string.am_score, hit.score, hit.lexical,
-                        hit.semantic?.let { String.format(Locale.ROOT, "%.3f", it) } ?: context.getString(R.string.am_none)))
-                    Text(hit.reason, style = MaterialTheme.typography.bodySmall)
+
+                SettingsSection(header = stringResource(R.string.am_retrieval)) {
+                    var threshold by remember(config.threshold) { mutableStateOf(config.threshold) }
+                    SettingsCardBlock {
+                        SettingsHelpLabel(title = stringResource(R.string.am_threshold, threshold.toDouble()),
+                            help = stringResource(R.string.am_threshold_help))
+                        Slider(value = threshold, onValueChange = { threshold = it }, valueRange = 0f..1f, enabled = !busy,
+                            onValueChangeFinished = { update { it.copy(threshold = threshold) } })
+                    }
+                    var maxResults by remember(config.maxResults) { mutableStateOf(config.maxResults.toFloat()) }
+                    SettingsCardBlock {
+                        Text(stringResource(R.string.am_max_results, maxResults.roundToInt()))
+                        Slider(value = maxResults, onValueChange = { maxResults = it }, valueRange = 1f..20f, steps = 18,
+                            enabled = !busy, onValueChangeFinished = { update { it.copy(maxResults = maxResults.roundToInt()) } })
+                    }
+                }
+
+                SettingsSection(header = stringResource(R.string.am_automatic), headerHelp = stringResource(R.string.am_auto_help),
+                    footer = stringResource(R.string.am_auto_cost)) {
+                    if (config.summarizerEntryId.isBlank()) SettingsCardBlock {
+                        Text(stringResource(R.string.am_need_summarizer), style = MaterialTheme.typography.bodySmall)
+                    }
+                    SettingsSwitchRow(title = stringResource(R.string.am_auto_enable), checked = config.autoConsolidate,
+                        enabled = !busy && config.enabled && config.summarizerEntryId.isNotBlank(),
+                        onCheckedChange = { if (it) confirmAuto = true else update { c -> c.copy(autoConsolidate = false) } },
+                        showDivider = false)
+                    var idle by remember(config.idleMinutes) { mutableStateOf(config.idleMinutes.toFloat()) }
+                    SettingsCardBlock {
+                        Text(stringResource(R.string.am_idle, idle.roundToInt()))
+                        Slider(value = idle, onValueChange = { idle = it }, valueRange = 1f..240f, steps = 238,
+                            enabled = !busy, onValueChangeFinished = { update { it.copy(idleMinutes = idle.roundToInt()) } })
+                    }
+                }
+                SettingsSection(header = stringResource(R.string.am_manage)) {
+                    SettingsRow(
+                        title = stringResource(if (recordsExpanded) R.string.am_collapse_records else R.string.am_expand_records),
+                        subtitle = stringResource(R.string.am_count, visible.size),
+                        onClick = { recordsExpanded = !recordsExpanded },
+                        showChevron = false,
+                        showDivider = recordsExpanded,
+                        trailing = {
+                            Icon(if (recordsExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore, contentDescription = null)
+                        },
+                    )
+                    if (recordsExpanded) {
+                        SettingsCardBlock {
+                            OutlinedTextField(value = filter, onValueChange = { filter = it },
+                                label = { Text(stringResource(R.string.am_filter)) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                listOf<MemoryKind?>(null, MemoryKind.CORE, MemoryKind.EPISODE).forEach { kind ->
+                                    FilterChip(selected = category == kind, onClick = { category = kind },
+                                        label = { Text(kindLabel(kind)) })
+                                }
+                            }
+                            TextButton(enabled = !busy, onClick = { editing = null; editorOpen = true }) { Text(stringResource(R.string.am_add)) }
+                        }
+                        if (visible.isEmpty()) SettingsCardBlock { Text(stringResource(R.string.am_empty)) }
+                    }
+                }
+            }
+            if (recordsExpanded) {
+                items(visible, key = { "advanced-memory-record:${it.id}" }) { record ->
+                    SettingsSection {
+                        SettingsCardBlock {
+                            Text(kindLabel(record.kind), style = MaterialTheme.typography.labelLarge)
+                            Text(record.content, maxLines = 5)
+                            Text(stringResource(if (record.manual) R.string.am_manual else R.string.am_generated), style = MaterialTheme.typography.labelSmall)
+                            Text(stringResource(if (record.vector.isEmpty()) R.string.am_vector_missing else R.string.am_vector_present), style = MaterialTheme.typography.labelSmall)
+                            if (record.sourceSessionId != null) Text(stringResource(R.string.am_source, record.sourceSessionId), style = MaterialTheme.typography.bodySmall)
+                            Row {
+                                TextButton(enabled = !busy, onClick = { editing = record; editorOpen = true }) { Text(stringResource(R.string.am_edit)) }
+                                TextButton(enabled = !busy, onClick = { deleting = record }) { Text(stringResource(R.string.am_delete)) }
+                            }
+                        }
+                    }
+                }
+            }
+            item(key = "advanced-memory-maintenance") {
+                SettingsSection(header = stringResource(R.string.am_test), headerHelp = stringResource(R.string.am_test_help)) {
+                    SettingsCardBlock {
+                        OutlinedTextField(value = query, onValueChange = { query = it; hits = null },
+                            label = { Text(stringResource(R.string.am_query)) }, modifier = Modifier.fillMaxWidth())
+                    }
+                    SettingsSwitchRow(title = stringResource(R.string.am_test_embedding), subtitle = stringResource(R.string.am_query_disclosure),
+                        checked = useEmbedding, onCheckedChange = { useEmbedding = it; hits = null }, enabled = !busy, showDivider = false)
+                    SettingsCardBlock {
+                        TextButton(enabled = !busy && query.isNotBlank(), onClick = {
+                            val text = query.trim().take(AdvancedMemoryPolicy.MAX_QUERY_CHARS)
+                            val semantic = useEmbedding
+                            runOperation {
+                                val snapshot = store.config.value
+                                var vector: List<Float>? = null
+                                var fingerprint: String? = null
+                                var embeddingError: String? = null
+                                if (semantic) {
+                                    try {
+                                        val result = withContext(Dispatchers.IO) { AdvancedMemoryRuntime.models(context).embed(text, snapshot.embeddingEntryId) }
+                                        fingerprint = result.first
+                                        vector = result.second
+                                    } catch (e: CancellationException) { throw e
+                                    } catch (e: Exception) { embeddingError = e.message ?: context.getString(R.string.am_failed) }
+                                }
+                                val result = withContext(Dispatchers.IO) {
+                                    // search returns rejected candidates too; limit controls acceptance, NOT candidate visibility.
+                                    store.search(text, vector, fingerprint, limit = snapshot.maxResults, threshold = snapshot.threshold)
+                                }
+                                testedThreshold = snapshot.threshold
+                                hits = result
+                                message = if (embeddingError == null) context.getString(R.string.am_test_done, result.size)
+                                    else context.getString(R.string.am_lexical_fallback, embeddingError)
+                            }
+                        }) { Text(stringResource(R.string.am_run_test)) }
+                        if (hits != null) {
+                            Text(stringResource(R.string.am_test_snapshot, testedThreshold.toDouble()))
+                            if (hits!!.isEmpty()) Text(stringResource(R.string.am_no_candidates))
+                            hits!!.forEach { hit ->
+                                HorizontalDivider(Modifier.padding(vertical = 8.dp))
+                                Text(hit.record.content, maxLines = 5)
+                                Text(stringResource(if (hit.accepted) R.string.am_accepted else R.string.am_rejected),
+                                    color = if (hit.accepted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(stringResource(R.string.am_score, hit.score, hit.lexical,
+                                    hit.semantic?.let { String.format(Locale.ROOT, "%.3f", it) } ?: context.getString(R.string.am_none)))
+                                Text(hit.reason, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                }
+
+                SettingsSection(header = stringResource(R.string.am_maintenance)) {
+                    SettingsCardBlock {
+                        if (config.embeddingEntryId.isBlank()) Text(stringResource(R.string.am_need_embedding), style = MaterialTheme.typography.bodySmall)
+                        TextButton(enabled = !busy && config.embeddingEntryId.isNotBlank(), onClick = { confirmReindex = true }) {
+                            Text(stringResource(R.string.am_reindex))
+                        }
+                    }
+                }
+
+                SettingsSection(header = stringResource(R.string.am_manual_summary), footer = stringResource(R.string.am_manual_summary_hint)) {
+                    SettingsCardBlock {
+                        OutlinedTextField(value = sourceSession, onValueChange = { sourceSession = it },
+                            label = { Text(stringResource(R.string.am_session_id)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        if (config.summarizerEntryId.isBlank()) Text(stringResource(R.string.am_need_summarizer), style = MaterialTheme.typography.bodySmall)
+                        TextButton(enabled = !busy && config.enabled && config.summarizerEntryId.isNotBlank() && sourceSession.isNotBlank(),
+                            onClick = { confirmSummarize = true }) { Text(stringResource(R.string.am_summarize)) }
+                    }
                 }
             }
         }
+        item(key = "standard-memory") { standardMemory() }
     }
 
-    SettingsSection(header = stringResource(R.string.am_maintenance)) {
-        SettingsCardBlock {
-            if (config.embeddingEntryId.isBlank()) Text(stringResource(R.string.am_need_embedding), style = MaterialTheme.typography.bodySmall)
-            TextButton(enabled = !busy && config.embeddingEntryId.isNotBlank(), onClick = { confirmReindex = true }) {
-                Text(stringResource(R.string.am_reindex))
-            }
-            OutlinedTextField(value = sourceSession, onValueChange = { sourceSession = it },
-                label = { Text(stringResource(R.string.am_session_id)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            if (config.summarizerEntryId.isBlank()) Text(stringResource(R.string.am_need_summarizer), style = MaterialTheme.typography.bodySmall)
-            TextButton(enabled = !busy && config.enabled && config.summarizerEntryId.isNotBlank() && sourceSession.isNotBlank(),
-                onClick = { confirmSummarize = true }) { Text(stringResource(R.string.am_summarize)) }
-        }
-    }
-
+    // Dialogs and operations are owned by the screen, not recycled list items.
+    if (config.enabled && detailsExpanded) {
     picker?.let { target ->
         MemoryModelDialog(
             title = stringResource(if (target == "summary") R.string.am_summarizer else R.string.am_embedding),
@@ -384,7 +435,7 @@ private fun AdvancedMemoryContent(store: AdvancedMemoryStore) {
             hits = null
         }
     }, errorMessage = if (error) message else null)
-    } // config.enabled — model picker, confirmations and editor are also folded.
+    } // config.enabled && detailsExpanded
 }
 
 /** Pure UI policy: hiding advanced settings must not hide actionable feedback. */

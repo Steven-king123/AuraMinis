@@ -45,7 +45,8 @@
     <string name="am_add">Add memory</string>
     <string name="am_edit">Edit memory</string>
     <string name="am_delete">Delete memory</string>
-    <string name="am_more">Show more</string>
+    <string name="am_expand_records">Show memory records</string>
+    <string name="am_collapse_records">Hide memory records</string>
     <string name="am_content">Memory content</string>
     <string name="am_edit_help">Saved locally and protected from automatic replacement. Rebuild the vector index after saving.</string>
     <string name="am_delete_disclosure">Delete this record permanently? Its content and vector will be removed. A source-session marker is retained to prevent automatic recreation. This cannot be undone.</string>
@@ -63,7 +64,11 @@
     <string name="am_score">Score %1$.3f · lexical %2$.3f · semantic %3$s</string>
     <string name="am_none">unavailable</string>
     <string name="am_lexical_fallback">Embedding failed; showing local lexical results only: %1$s</string>
-    <string name="am_maintenance">Maintenance and manual summary</string>
+    <string name="am_maintenance">Index maintenance</string>
+    <string name="am_expand_details">Show advanced memory settings</string>
+    <string name="am_collapse_details">Hide advanced memory settings</string>
+    <string name="am_manual_summary">Create an episode from a chat</string>
+    <string name="am_manual_summary_hint">Enter the chat’s unique session ID, not its title. Reindexing existing records does not need a chat ID.</string>
     <string name="am_reindex">Reindex records</string>
     <string name="am_reindex_disclosure">Send stored advanced-memory text to the selected embedding provider to rebuild its vector index? This may incur cloud charges. Text remains local in the canonical store. You can cancel the operation; completed items are retained. Standard memory files and old chats are not imported.</string>
     <string name="am_session_id">Source session ID</string>

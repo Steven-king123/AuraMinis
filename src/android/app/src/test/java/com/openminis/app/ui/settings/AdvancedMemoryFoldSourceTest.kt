@@ -9,8 +9,8 @@ import org.junit.Test
 /** Structural guards complement policy tests; no claim of instrumented touch/render coverage. */
 class AdvancedMemoryFoldSourceTest {
     private val source = ProductionSources.read("ui/settings/AdvancedMemorySettings.kt")
-    private val foldedStart = source.indexOf("    if (config.enabled) {")
-    private val foldedEnd = source.indexOf("    } // config.enabled", foldedStart)
+    private val foldedStart = source.indexOf("        if (config.enabled && detailsExpanded) {")
+    private val foldedEnd = source.indexOf("    } // config.enabled && detailsExpanded", foldedStart)
 
     @Test fun switchAndOperationScopeSurviveAllAdvancedContentBeingFolded() {
         assertTrue(foldedStart >= 0 && foldedEnd > foldedStart)
@@ -48,6 +48,42 @@ class AdvancedMemoryFoldSourceTest {
         assertTrue(source.contains("R.string.am_auto_cost"))
         assertTrue(source.contains("R.string.am_query_disclosure"))
         assertTrue(source.contains("AdvancedMemoryUiPolicy.showStatus"))
+    }
+
+    @Test fun enabledMemoryCanStayCollapsedWithoutStoppingOperations() {
+        assertTrue(source.contains("detailsExpanded by rememberSaveable { mutableStateOf(false) }"))
+        val disclosure = source.substring(0, foldedStart)
+        assertTrue(disclosure.contains("detailsExpanded = !detailsExpanded"))
+        val details = source.substring(foldedStart, foldedEnd)
+        assertTrue(details.contains("R.string.am_manage"))
+        assertTrue(details.contains("R.string.am_test"))
+        assertTrue(disclosure.contains("operation?.cancel()"))
+    }
+
+    @Test fun wholeRecordsListExpandsTogetherAndUsesStableLazyRows() {
+        assertTrue(source.contains("recordsExpanded by rememberSaveable { mutableStateOf(false) }"))
+        val controls = source.substringAfter("R.string.am_manage").substringBefore("items(visible,")
+        assertTrue(controls.contains("recordsExpanded = !recordsExpanded"))
+        assertTrue(controls.contains("R.string.am_count, visible.size"))
+        assertTrue(controls.trimEnd().endsWith("if (recordsExpanded) {"))
+        val rows = source.substringAfter("items(visible,").substringBefore("item(key = \"advanced-memory-maintenance\")")
+        listOf("it.id", "record.content", "record.sourceSessionId", "R.string.am_edit", "R.string.am_delete").forEach {
+            assertTrue("Missing record field: $it", rows.contains(it))
+        }
+        assertFalse(source.contains("visible.take("))
+        assertFalse(source.contains("R.string.am_more"))
+        val page = ProductionSources.read("ui/settings/MemoryManagementScreen.kt")
+        assertTrue(page.contains("onBack = onBack, scrollable = false)"))
+    }
+
+    @Test fun reindexDoesNotUseTheManualSummarySessionId() {
+        val index = source.substringAfter("SettingsSection(header = stringResource(R.string.am_maintenance))")
+            .substringBefore("R.string.am_manual_summary")
+        assertTrue(index.contains("R.string.am_reindex"))
+        assertFalse(index.contains("sourceSession"))
+        val summary = source.substringAfter("R.string.am_manual_summary)").substringBefore("picker?.let")
+        assertTrue(summary.contains("R.string.am_session_id"))
+        assertTrue(summary.contains("R.string.am_manual_summary_hint"))
     }
 
     @Test fun bilingualModelRequirementsAndFoldHelpAreCurrent() {

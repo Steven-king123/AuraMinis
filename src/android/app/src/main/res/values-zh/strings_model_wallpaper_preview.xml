@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="model_wallpaper_preview_title">模型壁纸预览</string>
+    <string name="model_wallpaper_preview_help">选择模型即可预览对应壁纸，不会更改聊天设置。</string>
+    <string name="model_wallpaper_preview_loading">正在加载壁纸…</string>
+    <string name="model_wallpaper_preview_unavailable">无法加载壁纸</string>
+    <string name="model_wallpaper_preview_replay">重播登场动效</string>
+    <string name="model_wallpaper_preview_deepseek">DeepSeek</string>
+    <string name="model_wallpaper_preview_chatgpt">ChatGPT</string>
+    <string name="model_wallpaper_preview_gemini">Gemini</string>
+    <string name="model_wallpaper_preview_claude">Claude</string>
+</resources>

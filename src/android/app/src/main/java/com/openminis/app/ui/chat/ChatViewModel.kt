@@ -45,6 +45,8 @@ import com.openminis.app.R
 import com.openminis.app.data.repository.ChatRepository
 import com.openminis.app.data.repository.MemoryRepository
 import com.openminis.app.data.repository.ProviderRepository
+import com.openminis.app.memory.AdvancedMemoryPrompt
+import com.openminis.app.memory.AdvancedMemoryRecallSnapshot
 import com.openminis.app.provider.DsmlLeak
 import com.openminis.app.provider.ImageBudget
 import com.openminis.app.provider.LLMProvider
@@ -708,6 +710,11 @@ class ChatViewModel(
 
     private val _messages = MutableStateFlow<List<ChatMessage>>(emptyList())
     val messages: StateFlow<List<ChatMessage>> = _messages.asStateFlow()
+
+    // Only the transcript renderer reads this side channel. Recall evidence is not a message part,
+    // tool result, or any input to serialization, search, export, or model history.
+    private val _assistantRecallHistory = MutableStateFlow(AssistantRecallHistory.EMPTY)
+    internal val assistantRecallHistory = _assistantRecallHistory.asStateFlow()
 
     // ── Long-session window cap ────────────────────────────────────────
     //
@@ -1555,6 +1562,31 @@ class ChatViewModel(
 
     private val _activeEntryId = MutableStateFlow<String?>(null)
     val activeEntryId: StateFlow<String?> = _activeEntryId.asStateFlow()
+
+    // The active entry also changes during runtime fallback/load balancing. Wallpaper follows
+    // only the primary model restored for the chat or a successful, explicit picker commit.
+    private val _wallpaperSelection = MutableStateFlow<ChatWallpaperSelection?>(null)
+    internal val wallpaperSelection = _wallpaperSelection.asStateFlow()
+    private val wallpaperIntroClaimed = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    // Kept with the draft VM, not a composable: recomposition/navigation cannot replay it.
+    internal fun claimNewChatWallpaperEntrance(): Boolean =
+        isDraft && realSessionId.isEmpty() && !isHelper && wallpaperIntroClaimed.compareAndSet(false, true)
+
+    private fun initializeWallpaperSelection(savedModelId: String?) {
+        if (!isHelper && _wallpaperSelection.value == null) {
+            _wallpaperSelection.value = ChatWallpaperSelection(savedModelId ?: currentModel?.id)
+        }
+    }
+
+    private fun commitWallpaperSelection() {
+        if (isHelper) return
+        val modelId = currentModel?.id
+        _wallpaperSelection.update { current ->
+            if (current?.modelId == modelId && current != null) current
+            else ChatWallpaperSelection(modelId, (current?.userRevision ?: 0) + 1)
+        }
+    }
 
     // [T-p1-delegate-task] Set by the parent's executeDelegateTask on a CHILD
     // vm before its first turn. Its presence is what every helper-specific
@@ -6278,7 +6310,7 @@ class ChatViewModel(
             else -> null
         }
         if (binding != null) {
-            chatRepository.updateSessionBinding(realSessionId, binding, modelId)
+            chatRepository.updateSessionBinding(realSessionId, binding.withWallpaperPrimary(_wallpaperSelection.value), modelId)
         }
         // [T-android-draft-no-row-on-open] Flush the thinking level the draft
         // was carrying in memory. `applyGroupSessionDefaults` (group default)
@@ -6395,6 +6427,9 @@ class ChatViewModel(
             println("[T-HANG-DIAG] loadSession ENTER session=$sessionId isDraft=$isDraft")
             com.openminis.app.diagnostics.PerfLongCtx.step(sessionId, "loadSession.enter", "isDraft=$isDraft")
             try {
+            // Resolve the initial binding against the loaded catalog, not against the temporary
+            // empty startup snapshot. This does not block composition or image decoding.
+            if (currentModel == null) providerRepository.awaitConfigLoaded()
             val config = providerRepository.config.value
             _availableGroups.value = config.modelGroups
 
@@ -6420,6 +6455,7 @@ class ChatViewModel(
                     // newest-provider/newest-text-model. Was firstOrNull().
                     applyNewChatDefaultModel()
                 }
+                initializeWallpaperSelection(null)
                 return@launch
             }
 
@@ -6521,6 +6557,8 @@ class ChatViewModel(
                     if (resolved) _selectedGroupId.value = defaultGroupId
                 }
             }
+
+            initializeWallpaperSelection(readWallpaperPrimaryModelId(session.modelBinding))
 
             // [T-HANG-DIAG] measure DB load + transform separately so a long
             // load on one stage is obvious in the trace.
@@ -6921,6 +6959,8 @@ class ChatViewModel(
                 resume()
             }
             } finally {
+                // Also mark a missing/unavailable binding resolved so chat can use its usual wallpaper.
+                initializeWallpaperSelection(null)
                 // T201: open the gate even on early `return@launch` (draft path,
                 // missing-session path) and on exception, so the init-time
                 // config.collect can never deadlock waiting for us.
@@ -7504,6 +7544,7 @@ class ChatViewModel(
         _selectedGroupName.value = providerRepository.group(groupId)?.name ?: ""
         val resolved = resolveProviderFromGroup(groupId)
         if (resolved) {
+            commitWallpaperSelection()
             persistBinding("""{"type":"group","groupId":"$groupId"}""")
             applyGroupSessionDefaults(groupId)
         }
@@ -7517,6 +7558,7 @@ class ChatViewModel(
         _selectedGroupName.value = providerRepository.group(groupId)?.name ?: ""
         val resolved = resolveProviderFromGroup(groupId, entryId)
         if (resolved) {
+            commitWallpaperSelection()
             persistBinding("""{"type":"group","groupId":"$groupId","lastEntryId":"$entryId"}""")
             applyGroupSessionDefaults(groupId)
             // [T-newchat-default-model-fallback-android] Record the actually-
@@ -7648,6 +7690,7 @@ class ChatViewModel(
         _selectedGroupName.value = ""
         _activeEntryId.value = entry.id
         currentProvider = ProviderFactory.create(instance, apiKey, entry.model, context, sessionId = activeSessionId, overrides = entry.overrides)
+        commitWallpaperSelection()
         persistBinding("""{"type":"entry","entryId":"$entryId"}""")
         // [T-newchat-default-model-fallback-android] Remember this as the
         // global last-used model so the NEXT new chat (when no default group
@@ -7659,8 +7702,9 @@ class ChatViewModel(
     private fun persistBinding(bindingJson: String) {
         val sid = realSessionId.takeIf { it.isNotEmpty() } ?: return
         val modelId = currentModel?.id ?: return
+        val binding = bindingJson.withWallpaperPrimary(_wallpaperSelection.value)
         viewModelScope.launch {
-            chatRepository.updateSessionBinding(sid, bindingJson, modelId)
+            chatRepository.updateSessionBinding(sid, binding, modelId)
         }
     }
 
@@ -10951,7 +10995,8 @@ class ChatViewModel(
         // here clears it only while it is still this loop's own, so a resume
         // that already started the next turn keeps its token.
         val turnGen = liveTurn.begin()
-        com.openminis.app.memory.AdvancedMemoryRuntime.onSessionActivity(context, activeSessionId)
+        val recallSessionId = realSessionId.ifEmpty { activeSessionId }
+        com.openminis.app.memory.AdvancedMemoryRuntime.onSessionActivity(context, recallSessionId)
         try {
             val advancedStore = runCatching { com.openminis.app.memory.AdvancedMemoryRuntime.store(context) }.getOrNull()
             val memoryEpoch = advancedStore?.config?.value?.epoch
@@ -10959,19 +11004,15 @@ class ChatViewModel(
                 val query = agentHistory.lastOrNull { it.role == LLMMessage.Role.USER }?.content.orEmpty().take(4000)
                 com.openminis.app.memory.AdvancedMemoryRuntime.recall(context, query)
             } else emptyList()
-            val memoryFragment = if (_memoryEnabled.value && advancedStore != null && advancedStore.config.value.enabled && advancedStore.config.value.epoch == memoryEpoch) {
-                com.openminis.app.memory.AdvancedMemoryPrompt.render(recalled.filter { hit ->
+            val recall = if (_memoryEnabled.value && advancedStore != null && advancedStore.config.value.enabled && advancedStore.config.value.epoch == memoryEpoch) {
+                AdvancedMemoryPrompt.snapshot(recalled.filter { hit ->
                     advancedStore.records.value.any { it.id == hit.record.id && it.revision == hit.record.revision && !it.deleted }
                 })
-            } else ""
-            if (memoryFragment.isNotBlank()) {
-                _memoryToolRecords.value = _memoryToolRecords.value + MemoryToolRecord(
-                    title = "Advanced memory recall", isWrite = false,
-                    preview = "${recalled.size} threshold-filtered candidates",
-                    output = memoryFragment, writtenContent = null, keywords = "automatic recall",
-                )
-            }
-            runAgentLoopBody(provider, (systemPrompt ?: "") + memoryFragment, fallbackProviders, fallbackStrategy, prefill, turnGen)
+            } else null
+            runAgentLoopBody(
+                provider, (systemPrompt ?: "") + recall?.promptFragment.orEmpty(),
+                fallbackProviders, fallbackStrategy, prefill, turnGen, recallSessionId, recall,
+            )
         } catch (ce: kotlinx.coroutines.CancellationException) {
             // [stop-diag] Logged and rethrown; behaviour unchanged.
             AppLogger.info(TAG_STREAM, "[stop-diag] runAgentLoop EXIT reason=cancelled sid=$activeSessionId cause=${ce.message}")
@@ -10994,7 +11035,11 @@ class ChatViewModel(
         fallbackStrategy: com.openminis.app.data.model.FallbackStrategy,
         prefill: List<com.openminis.app.scheduled.PrefilledToolCall>,
         turnGen: Long,
+        recallSessionId: String,
+        recall: AdvancedMemoryRecallSnapshot?,
     ) {
+        // A card is published only after this assistant turn's provider stream closes
+        // successfully; partial text from an auto-retry/fallback is not evidence.
         AppLogger.info(TAG_STREAM, "runAgentLoop ENTER provider=${provider.javaClass.simpleName} historySize=${agentHistory.size}")
         // [T-android-mem-probe-trust] Send-path context shape. The existing
         // `messages-shape` probe only runs on session LOAD, so the 2026-08-15
@@ -11873,6 +11918,9 @@ class ChatViewModel(
                     // turn could never replay it (the scripted stream cannot fail).
                     val scriptedTurn = pendingScriptedTurn?.takeUnless { helperWrapUpInjected }
                     pendingScriptedTurn = null
+                    val appliedRecall = recall?.takeIf {
+                        scriptedTurn == null && currentProvider.streamIncludesSystemPrompt
+                    }
                     val turnChunks: kotlinx.coroutines.flow.Flow<LLMStreamChunk> = if (scriptedTurn != null) {
                         AppLogger.info(
                             TAG_STREAM,
@@ -11952,7 +12000,21 @@ class ChatViewModel(
                         )
                     }
                     attemptUsage = null
+                    var recallAttached = false
                     turnChunks.collect { chunk ->
+                // Attribute only model output, never a scripted chunk or a failed request
+                // that only opened the stream. Every assistantId swap (queued turn or
+                // compaction) gets its own card only if its own request carried the evidence.
+                if (!recallAttached && appliedRecall != null && when (chunk) {
+                        is LLMStreamChunk.Text -> chunk.text.isNotBlank()
+                        is LLMStreamChunk.ThinkingDelta -> chunk.text.isNotBlank()
+                        is LLMStreamChunk.ToolUseStart, is LLMStreamChunk.ToolCallComplete,
+                        is LLMStreamChunk.MediaAttachment -> true
+                        else -> false
+                    }
+                ) {
+                    recallAttached = true
+                }
                 // [T-STALL-DIAG] Mark first byte back from the provider and log
                 // the time-to-first-chunk once per turn.
                 if (firstChunkSeen.compareAndSet(false, true)) {
@@ -12384,6 +12446,15 @@ class ChatViewModel(
                     lastFileToolInputMs = 0L
                     lastOtherToolInputMs = 0L
                     collectDone = true
+                    // Publish only after the stream completed without an exception;
+                    // partial/error attempts can be retried or rewound below.
+                    if (appliedRecall != null && recallAttached && recallSessionId == activeSessionId &&
+                        liveTurn.isLive(turnGen) && liveTurn.acceptsStreamingWrite(assistantId)
+                    ) {
+                        withContext(Dispatchers.Main) {
+                            _assistantRecallHistory.update { it.record(recallSessionId, assistantId, appliedRecall) }
+                        }
+                    }
                     // [T-android-fallback-chain-refill] A turn that streamed
                     // cleanly ends the failure streak: whatever was wrong with
                     // the members we skipped may well have passed, and holding
@@ -16228,6 +16299,11 @@ class ChatViewModel(
             modelSnapshot = currentModelSnapshot(),
         )
 
+        if (uiAssistantId != null) {
+            _assistantRecallHistory.update { history ->
+                history.bindDbRow(entity.sessionId, uiAssistantId, entity.id)
+            }
+        }
         // [T-android-usage-capsule-live] Stamp the usage capsule's data onto
         // the LIVE bubble, not just the DB row.
         //
@@ -16276,7 +16352,7 @@ class ChatViewModel(
         return entity.id
     }
 
-    @Deprecated("Use persistAssistantTurn(parts, ...) for per-turn delta persistence")
+    @Deprecated("Use persistAssistantTurn(parts, ...)")
     private suspend fun persistAssistantMessage(
         text: String,
         usage: LLMUsage?,

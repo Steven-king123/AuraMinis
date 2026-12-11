@@ -162,6 +162,8 @@ fun ChatBackgroundSettings() {
     val busy by ChatBackgroundStore.busy.collectAsState()
     val scope = rememberCoroutineScope()
     var working by remember { mutableStateOf(false) }
+    var showModelPreview by rememberSaveable { mutableStateOf(false) }
+    if (showModelPreview) ModelWallpaperPreview { showModelPreview = false }
     var pickingSlotName by rememberSaveable { mutableStateOf<String?>(null) }
     var draftDim by remember { mutableFloatStateOf(state.dim) }
     var dragging by remember { mutableStateOf(false) }
@@ -237,8 +239,23 @@ fun ChatBackgroundSettings() {
             onCheckedChange = { value -> runOperation { ChatBackgroundStore.setResizeWithInput(application, value) } },
             enabled = enabled,
         )
+        SettingsSwitchRow(
+            title = stringResource(R.string.chat_wallpaper_model_families_title),
+            subtitle = stringResource(R.string.chat_wallpaper_model_families_help),
+            checked = catalog.appearance.choices.modelFamiliesEnabled,
+            onCheckedChange = { value -> runOperation { ChatBackgroundStore.setModelFamiliesEnabled(application, value) } },
+            enabled = enabled,
+        )
+        SettingsSwitchRow(
+            title = stringResource(R.string.chat_wallpaper_model_entrance_title),
+            subtitle = stringResource(R.string.chat_wallpaper_model_entrance_help),
+            checked = catalog.appearance.choices.modelEntranceEnabled,
+            onCheckedChange = { value -> runOperation { ChatBackgroundStore.setModelEntranceEnabled(application, value) } },
+            enabled = enabled && catalog.appearance.choices.modelFamiliesEnabled,
+        )
+        SettingsValueRow(stringResource(R.string.model_wallpaper_preview_title), value = "", onClick = { showModelPreview = true })
         WallpaperSlotSettings(WallpaperSurface.CHAT, catalog, enabled, busy || working, onMode, ::choose, onRemove)
-        if (catalog.hasAnyImage(WallpaperSurface.CHAT)) {
+        if (catalog.appearance.choices.modelFamiliesEnabled || catalog.hasAnyImage(WallpaperSurface.CHAT)) {
             Column(Modifier.fillMaxWidth().padding(16.dp)) {
                 Text(
                     stringResource(R.string.chat_background_dim, (draftDim * 100).roundToInt()),

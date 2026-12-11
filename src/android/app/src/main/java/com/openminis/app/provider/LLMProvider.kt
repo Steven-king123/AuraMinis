@@ -50,6 +50,9 @@ interface LLMProvider {
      */
     val streamTextIsMonolithic: Boolean get() = false
 
+    /** Whether this provider/model carries the supplied system prompt in streaming requests. */
+    val streamIncludesSystemPrompt: Boolean get() = true
+
     /**
      * [T-android-thinking-level-arch] PUBLIC entry — this is what every caller
      * (agent loop, fallback, quick test, model-use, …) invokes. It is NOT

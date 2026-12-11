@@ -229,3 +229,6 @@ private fun scaledTypography(factor: Float): Typography {
         labelSmall = base.labelSmall.scale(factor).bidi(),
     )
 }
+
+internal fun wallpaperSurfaceColor(isDark: Boolean): Color =
+    (if (isDark) DarkColorScheme else LightColorScheme).surface

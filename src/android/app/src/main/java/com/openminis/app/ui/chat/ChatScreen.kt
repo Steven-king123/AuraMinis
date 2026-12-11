@@ -2971,7 +2971,12 @@ fun ChatScreen(
         // map (which is last-writer-wins across sessions).
         LocalMarkdownSessionId provides sessionId,
     ) {
-    val wallpaperStateHolder = rememberChatBackgroundState()
+    val wallpaperScene = rememberChatWallpaperScene(
+        selection = viewModel.wallpaperSelection,
+        emptyChat = messages.isEmpty(),
+        claimNewChatEntrance = viewModel::claimNewChatWallpaperEntrance,
+    )
+    val wallpaperStateHolder = wallpaperScene.backgroundState
     val wallpaperState by wallpaperStateHolder
     ChatBackgroundStateProvider(wallpaperStateHolder) {
     ChatGlassHost(enabled = wallpaperState.glassEnabled) {
@@ -2979,7 +2984,7 @@ fun ChatScreen(
     // One complete wallpaper source always covers the top bar too. Only the
     // adaptive variant consumes IME insets; controls are never children of this source.
     Box(Modifier.matchParentSize().then(if (wallpaperState.resizeWithInput) Modifier.imePadding() else Modifier)) {
-        ChatBackgroundLayer(Modifier.matchParentSize().chatGlassSource())
+        ChatBackgroundLayer(wallpaperScene, Modifier.matchParentSize().chatGlassSource())
     }
     Scaffold(
         containerColor = Color.Transparent,
@@ -4628,6 +4633,9 @@ fun ChatScreen(
                 // 16-40 ms whenever the log was busy. Each row now logs each
                 // breadcrumb once.
                 val perfNewestLogged = remember(sessionId) { java.util.concurrent.ConcurrentHashMap.newKeySet<String>() }
+                val recallHistory by viewModel.assistantRecallHistory.collectAsState()
+                val recallSessionId = if (viewModel.isDraftSession) viewModel.activeSessionId else sessionId
+                val recalls = remember(recallHistory, recallSessionId) { recallHistory.forSession(recallSessionId) }
                 Box {
                 AlwaysStretchOverscrollBox { sharedEffect ->
                 LazyColumn(
@@ -4782,11 +4790,11 @@ fun ChatScreen(
                             })
                         }
                     }
-                    items(
+                    itemsIndexed(
                         items = flatItems.asReversed(),
-                        key = { it.key },
-                        contentType = { it.contentType },
-                    ) { item ->
+                        key = { _, item -> item.key },
+                        contentType = { _, item -> item.contentType },
+                    ) { reverseIndex, item ->
                         // [Perf][LongCtx] T-android-long-ctx-reentry-perf:
                         // the newest message (index 0 in reverseLayout) is
                         // the first row painted in the viewport — its
@@ -4850,7 +4858,15 @@ fun ChatScreen(
                             }
                         }
                         val isNewestItem = item == flatItems.lastOrNull()
-                        val growOwner = if (growLiveMessageId == null) null else item.growOwnerMessageId()
+                        val ownerId = item.growOwnerMessageId()
+                        val growOwner = if (growLiveMessageId == null) null else ownerId
+                        // Put the card on the first visible row of this exact reply, even
+                        // for continuations that don't have an AssistantHeader. Keep it
+                        // out of flatItems so search and scroll indices are unchanged.
+                        val recall = ownerId?.let { recalls[it] }?.takeIf {
+                            flatItems.getOrNull(flatItems.lastIndex - reverseIndex - 1)
+                                ?.growOwnerMessageId() != ownerId
+                        }
                         // [#443] Outermost, so it sees the height the list
                         // places (including the grow glide's).
                         val rowHold = remember(item.key) { readingAnchor.RowHold(item.key) }
@@ -4914,6 +4930,8 @@ fun ChatScreen(
                                     },
                                 ),
                         ) {
+                        Column {
+                        if (recall != null) AssistantRecallCard(recall)
                         // [T-in-chat-search] This row's key + the current highlight for its Texts.
                         com.openminis.app.ui.chat.search.ChatSearchRowScope(chatSearch, item.key) {
                         when (item) {
@@ -5323,6 +5341,7 @@ fun ChatScreen(
                             }
                         }
                         } // ChatSearchRowScope
+                        } // Column (recall + row)
                         } // Box (alpha wrapper)
                     }
                     // [T-android-larky-longsession-followup] "Load older

@@ -16,6 +16,7 @@ class ChatBackgroundSharedStateSourceTest {
     private val backplate = ProductionSources.read("ui/chat/ChatMessageBackplate.kt")
     private val catalog = ProductionSources.read("ui/chat/WallpaperAppearance.kt")
     private val policy = ProductionSources.read("ui/chat/WallpaperPolicy.kt")
+    private val scene = ProductionSources.read("ui/chat/ChatWallpaperScene.kt")
 
     private fun section(start: String, end: String): String {
         val from = background.indexOf(start)
@@ -70,7 +71,9 @@ class ChatBackgroundSharedStateSourceTest {
         assertTrue(catalog.contains("withContext(Dispatchers.IO) {"))
         assertTrue(catalog.contains("ChatBackgroundStore.readableFile(context, name)"))
         assertTrue(catalog.contains("context.assets.list(BUNDLED_FOLDER)"))
-        assertTrue(catalog.contains("WallpaperCatalog(appearance.value, systemIsDark.value, readableFiles.value, bundledAssets.value)"))
+        assertTrue(catalog.contains("WallpaperCatalog(current, systemIsDark.value, readableFiles.value, assets.orEmpty(),"))
+        assertTrue(catalog.contains("assets != null && validatedNames.value.containsAll(currentChatNames)"))
+        assertTrue(scene.contains("takeIf { chatFallbackReady }"))
         assertTrue(catalog.contains("readableFiles[appearance.choices.filenames[slot]]"))
     }
 

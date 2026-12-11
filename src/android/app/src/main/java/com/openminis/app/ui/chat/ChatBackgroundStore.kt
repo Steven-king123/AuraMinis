@@ -136,6 +136,12 @@ internal object ChatBackgroundStore {
         }
     }
 
+    suspend fun setModelFamiliesEnabled(context: Context, value: Boolean) =
+        setBoolean(context, WallpaperPreferencePolicy.MODEL_FAMILIES_KEY, value, default = false)
+
+    suspend fun setModelEntranceEnabled(context: Context, value: Boolean) =
+        setBoolean(context, WallpaperPreferencePolicy.MODEL_ENTRANCE_KEY, value, default = false)
+
     suspend fun setHomeFollowsChat(context: Context, value: Boolean) =
         setBoolean(context, WallpaperPreferencePolicy.HOME_FOLLOWS_CHAT_KEY, value, default = true)
 

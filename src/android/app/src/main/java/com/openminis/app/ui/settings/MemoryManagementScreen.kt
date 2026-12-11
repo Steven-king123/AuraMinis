@@ -79,64 +79,65 @@ fun MemoryManagementScreen(
         files = memoryRepository.listAllFiles()
     }
 
-    SettingsScaffold(title = stringResource(R.string.memory_title), onBack = onBack) {
-        AdvancedMemorySettings()
-        Spacer(modifier = Modifier.height(16.dp))
-        // Always-visible global toggle — sits above the file list so the
-        // user finds it whether or not any memory files exist yet.
-        SettingsSection(
-            header = stringResource(R.string.settings_memory_global_header),
-            footer = stringResource(R.string.settings_memory_global_footer),
-        ) {
-            SettingsSwitchRow(
-                title = stringResource(R.string.settings_memory_global_enabled_title),
-                subtitle = stringResource(R.string.settings_memory_global_enabled_subtitle),
-                checked = globalMemoryOn,
-                onCheckedChange = { newValue ->
-                    globalMemoryOn = newValue
-                    com.openminis.app.data.MemoryGlobalPrefs.setGlobalEnabled(context, newValue)
-                },
-                showDivider = false,
-            )
-        }
-        Spacer(modifier = Modifier.height(16.dp))
-
-        if (files.isEmpty()) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(32.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center,
+    SettingsScaffold(title = stringResource(R.string.memory_title), onBack = onBack, scrollable = false) {
+        AdvancedMemorySettings {
+            Spacer(modifier = Modifier.height(16.dp))
+            // Always-visible global toggle — sits above the file list so the
+            // user finds it whether or not any memory files exist yet.
+            SettingsSection(
+                header = stringResource(R.string.settings_memory_global_header),
+                footer = stringResource(R.string.settings_memory_global_footer),
             ) {
-                Text(stringResource(R.string.memory_empty_title), style = MaterialTheme.typography.titleMedium)
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    stringResource(R.string.memory_empty_description),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                SettingsSwitchRow(
+                    title = stringResource(R.string.settings_memory_global_enabled_title),
+                    subtitle = stringResource(R.string.settings_memory_global_enabled_subtitle),
+                    checked = globalMemoryOn,
+                    onCheckedChange = { newValue ->
+                        globalMemoryOn = newValue
+                        com.openminis.app.data.MemoryGlobalPrefs.setGlobalEnabled(context, newValue)
+                    },
+                    showDivider = false,
                 )
             }
-        } else {
-            SettingsSection(
-                header = stringResource(R.string.memory_section_files),
-                footer = stringResource(R.string.memory_section_footer),
-            ) {
-                files.forEachIndexed { index, file ->
-                    MemoryFileRow(
-                        file = file,
-                        onClick = { onFileClick(file.name, file.isGlobal) },
-                        onDelete = if (!file.isGlobal) { { deleteFileName = file.name } } else null,
+            Spacer(modifier = Modifier.height(16.dp))
+
+            if (files.isEmpty()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(32.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    Text(stringResource(R.string.memory_empty_title), style = MaterialTheme.typography.titleMedium)
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        stringResource(R.string.memory_empty_description),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    if (index < files.size - 1) {
-                        HorizontalDivider(
-                            modifier = Modifier.padding(start = 16.dp),
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                }
+            } else {
+                SettingsSection(
+                    header = stringResource(R.string.memory_section_files),
+                    footer = stringResource(R.string.memory_section_footer),
+                ) {
+                    files.forEachIndexed { index, file ->
+                        MemoryFileRow(
+                            file = file,
+                            onClick = { onFileClick(file.name, file.isGlobal) },
+                            onDelete = if (!file.isGlobal) { { deleteFileName = file.name } } else null,
                         )
+                        if (index < files.size - 1) {
+                            HorizontalDivider(
+                                modifier = Modifier.padding(start = 16.dp),
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                            )
+                        }
                     }
                 }
+                Spacer(modifier = Modifier.height(16.dp))
             }
-            Spacer(modifier = Modifier.height(16.dp))
         }
     }
 

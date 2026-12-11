@@ -86,6 +86,8 @@ class GeminiProvider(
         LLMResponse(text, finishReason ?: "end_turn", usage, mediaAttachments)
     }
 
+    override val streamIncludesSystemPrompt: Boolean get() = "audio" !in model.outputModalities.orEmpty()
+
     override fun streamMessageClamped(
         messages: List<LLMMessage>,
         systemPrompt: String?,
@@ -415,8 +417,7 @@ class GeminiProvider(
         // a thinking config. Keyed off the declared output modality (the property actually
         // responsible) rather than the model id. Dropping it costs nothing: the preamble
         // is guidance for a text responder, and a TTS model speaks `contents` verbatim.
-        val rejectsSystemInstruction = "audio" in model.outputModalities.orEmpty()
-        if (systemPrompt != null && !rejectsSystemInstruction) {
+        if (systemPrompt != null && streamIncludesSystemPrompt) {
             body.put("systemInstruction", JSONObject().put(
                 "parts", JSONArray().put(JSONObject().put("text", systemPrompt))
             ))

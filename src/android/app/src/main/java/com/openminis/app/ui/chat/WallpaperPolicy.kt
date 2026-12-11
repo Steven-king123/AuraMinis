@@ -34,6 +34,8 @@ internal data class WallpaperChoices(
     val chatMode: WallpaperMode = WallpaperMode.SYSTEM,
     val homeMode: WallpaperMode = WallpaperMode.SYSTEM,
     val homeFollowsChat: Boolean = true,
+    val modelFamiliesEnabled: Boolean = false,
+    val modelEntranceEnabled: Boolean = false,
 ) {
     fun mode(surface: WallpaperSurface): WallpaperMode = when (surface) {
         WallpaperSurface.CHAT -> chatMode
@@ -48,8 +50,10 @@ internal data class WallpaperChoices(
 
 internal object WallpaperPreferencePolicy {
     const val HOME_FOLLOWS_CHAT_KEY = "home_wallpaper_follows_chat"
+    const val MODEL_FAMILIES_KEY = "chat_wallpaper_model_families"
+    const val MODEL_ENTRANCE_KEY = "chat_wallpaper_model_entrance"
     val keys = WallpaperSlot.entries.map { it.fileKey }.toSet() +
-        WallpaperSurface.entries.map { it.modeKey } + HOME_FOLLOWS_CHAT_KEY + ChatBackgroundPolicy.FILE_KEY
+        WallpaperSurface.entries.map { it.modeKey } + HOME_FOLLOWS_CHAT_KEY + MODEL_FAMILIES_KEY + MODEL_ENTRANCE_KEY + ChatBackgroundPolicy.FILE_KEY
 
     /** Read-through upgrade: no startup write or file copy. Both untouched chat slots inherit the old image. */
     fun filenames(read: (String) -> String?): Map<WallpaperSlot, String> {

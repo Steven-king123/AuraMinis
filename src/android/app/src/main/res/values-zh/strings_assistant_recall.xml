@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="assistant_recall_summary">记忆召回 · 情景 %1$d 条 · 核心 %2$d 条</string>
+    <string name="assistant_recall_expanded">已展开</string>
+    <string name="assistant_recall_collapsed">已折叠</string>
+    <string name="assistant_recall_show">显示召回的记忆</string>
+    <string name="assistant_recall_hide">隐藏召回的记忆</string>
+</resources>
