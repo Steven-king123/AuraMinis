@@ -99,9 +99,11 @@ class AppearanceCopy43Test {
             "ChatAppearancePreview(state, draftDim, draftMessageOpacity)", "valueRange = 0f..1f").forEach {
             assertTrue("wallpaper settings must retain $it", settings.contains(it))
         }
-        val imageOnly = settings.indexOf("if (catalog.hasAnyImage(WallpaperSurface.CHAT))")
+        val imageOnly = settings.indexOf(
+            "if (catalog.appearance.choices.modelFamiliesEnabled || catalog.hasAnyImage(WallpaperSurface.CHAT)) {",
+        )
         val opacity = settings.indexOf("R.string.chat_message_opacity,")
-        assertTrue("opacity remains image-dependent", imageOnly >= 0 && opacity > imageOnly)
+        assertTrue("opacity is available for regular or enabled model wallpapers", imageOnly >= 0 && opacity > imageOnly)
         assertTrue(settings.contains("catch (cancelled: CancellationException)"))
         assertTrue(settings.contains("throw cancelled"))
     }
@@ -125,7 +127,7 @@ class AppearanceCopy43Test {
             "Runtime" to "a6164f9bda795a2b69783c4f3db8b617299d899ff153285142a73e83476285b3",
             "IdleScheduler" to "2023e31bc36750e4c6b99c70c64f6482a49b3cae06f6acc6864eebf5bb28e8bc",
             "Tools" to "7207ddba89f133d84b18bc401c3e71d01fbf14bac5c18fe1172383fcc6b0b7ef",
-            "Prompt" to "f08a6b62855262a41812f9c76679e8b8ae10bd992a1a851e8b4902d8af371568",
+            // The prompt now carries recall UI metadata. Its wire output is guarded by AdvancedMemoryRecallSnapshotTest.
         ).forEach { (name, expected) ->
             val current = ProductionSources.read("memory/AdvancedMemory$name.kt")
             // AuraMinis isolates only the alarm action under its applicationId.
